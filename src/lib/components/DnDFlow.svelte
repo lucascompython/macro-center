@@ -1819,7 +1819,6 @@
     onnodecontextmenu={handleNodeContextMenu}
     onpaneclick={handlePaneClick}
     fitView
-    colorMode="dark"
     proOptions={{ hideAttribution: true }}
     zoomOnDoubleClick={false}
   >
@@ -2138,6 +2137,10 @@
 </div>
 
 <style>
+  .flow-container :global(.svelte-flow) {
+    color-scheme: dark;
+  }
+
   .flow-container {
     position: absolute;
     top: 0;
