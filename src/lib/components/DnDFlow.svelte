@@ -16,8 +16,6 @@
     type OnBeforeConnect,
     type OnBeforeDelete,
     type OnConnectEnd,
-    useEdges,
-    useNodes,
   } from "@xyflow/svelte";
 
   import "./nodes/node-styles.css";
@@ -196,39 +194,30 @@
     }
     submacros = submacros;
 
-    for (const node of nodes) {
+    const nextNodes = nodes.slice();
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
       const data = node.data as { definitionId?: string } | undefined;
       if (
         (node.type === "subflowGroupNode" || node.type === "submacroNode") &&
         data?.definitionId === definitionId
       ) {
-        node.data.title = rawName || name;
+        nextNodes[i] = { ...node, data: { ...node.data, title: rawName || name } };
       }
     }
-    commitNodes();
+    nodes = nextNodes;
   };
 
   setContext(SUBFLOW_RENAME_CONTEXT, renameSubflowDefinition);
   setContext(VALUE_SOURCE_CONTEXT, valueSourceContext);
 
-  function clearNodeSelection(nodeList: Node[]) {
-    let changed = false;
-    for (const node of nodeList) {
-      if (!node.selected) continue;
-      node.selected = false;
-      changed = true;
+  // Raw bindings need a new array. Preserve every unchanged item for Svelte Flow.
+  function appendAndDeselect<T extends Node | Edge>(items: T[], additions: T | T[]) {
+    const next = items.concat(additions);
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].selected) next[i] = { ...items[i], selected: false };
     }
-    return changed;
-  }
-
-  function clearEdgeSelection(edgeList: Edge[]) {
-    let changed = false;
-    for (const edge of edgeList) {
-      if (!edge.selected) continue;
-      edge.selected = false;
-      changed = true;
-    }
-    return changed;
+    return next;
   }
 
   function edgeKey(
@@ -238,16 +227,6 @@
     targetHandle: string | null | undefined,
   ) {
     return `${source}:${sourceHandle ?? ""}->${target}:${targetHandle ?? ""}`;
-  }
-
-  function commitNodes() {
-    nodes = nodes;
-    flowNodes.set(nodes.slice());
-  }
-
-  function commitEdges() {
-    edges = edges;
-    flowEdges.set(edges.slice());
   }
 
   function currentEditorSnapshot(): EditorSnapshot {
@@ -294,12 +273,16 @@
 
   function restoreSnapshot(snapshot: EditorSnapshot) {
     applyingHistory = true;
-    nodes = structuredClone(snapshot.nodes);
+    const restoredNodes = structuredClone(snapshot.nodes);
+    // Remounted nodes need fresh handle bounds before their edges can render.
+    for (const node of restoredNodes) {
+      if (!getNode(node.id)) node.measured = undefined;
+    }
+    nodes = restoredNodes;
     edges = structuredClone(snapshot.edges);
     variables = structuredClone(snapshot.variables);
     submacros = structuredClone(snapshot.submacros);
-    selectedNodes.length = 0;
-    selectedNodes = selectedNodes;
+    selectedNodes = [];
     lastHistorySnapshot = structuredClone(snapshot);
     lastHistorySignature = JSON.stringify(snapshot);
     queueMicrotask(() => {
@@ -428,9 +411,7 @@
   };
 
   // DnD Hook
-  const { screenToFlowPosition, setViewport } = useSvelteFlow();
-  const flowNodes = useNodes();
-  const flowEdges = useEdges();
+  const { screenToFlowPosition, setViewport, getNode } = useSvelteFlow();
 
   let runner: MacroRunner | undefined = $state();
   let isRunning = $state(false);
@@ -563,15 +544,8 @@
       };
     }
 
-    clearNodeSelection(nodes);
-    for (const node of selectedRecordedNodes) {
-      nodes.push(node);
-    }
-    commitNodes();
-    for (const edge of graph.edges) {
-      edges.push(edge);
-    }
-    commitEdges();
+    nodes = appendAndDeselect(nodes, selectedRecordedNodes);
+    edges = edges.concat(graph.edges);
     selectedNodes = selectedRecordedNodes;
     pendingRecordedMacro = undefined;
     recordedShortcut = "";
@@ -782,26 +756,15 @@
       }
     }
 
-    let nodeWriteIndex = 0;
+    const keptNodes: Node[] = [];
     for (const node of nodes) {
-      if (delayIds.has(node.id)) continue;
-      nodes[nodeWriteIndex] = node;
-      nodeWriteIndex += 1;
+      if (!delayIds.has(node.id)) keptNodes.push(node);
     }
-    nodes.length = nodeWriteIndex;
-    commitNodes();
+    nodes = keptNodes;
     for (const edge of bypassEdges) {
       keptEdges.push(edge);
     }
     edges = keptEdges;
-    let selectedWriteIndex = 0;
-    for (const node of selectedNodes) {
-      if (delayIds.has(node.id)) continue;
-      selectedNodes[selectedWriteIndex] = node;
-      selectedWriteIndex += 1;
-    }
-    selectedNodes.length = selectedWriteIndex;
-    selectedNodes = selectedNodes;
     closeContextMenu();
   }
 
@@ -815,14 +778,16 @@
       delayMultiplier: multiplier,
     };
 
-    for (const node of nodes) {
+    const nextNodes = nodes.slice();
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
       const baseline = baselines[node.id];
       if (baseline === undefined || node.type !== "delayNode") {
         continue;
       }
-      node.data.delay = Math.round(baseline * multiplier);
+      nextNodes[i] = { ...node, data: { ...node.data, delay: Math.round(baseline * multiplier) } };
     }
-    commitNodes();
+    nodes = nextNodes;
   }
 
   function optimizeTypingTextSelection() {
@@ -899,28 +864,20 @@
       }
     }
 
-    let nodeWriteIndex = 0;
+    const nextNodes: Node[] = [];
     for (const node of nodes) {
       if (consumedIds.has(node.id)) continue;
-      if (node.selected) node.selected = false;
-      nodes[nodeWriteIndex] = node;
-      nodeWriteIndex += 1;
+      nextNodes.push(node.selected ? { ...node, selected: false } : node);
     }
-    nodes.length = nodeWriteIndex;
     for (const replacement of replacementNodes) {
-      nodes.push(replacement);
+      nextNodes.push(replacement);
     }
-
-    commitNodes();
+    nodes = nextNodes;
     for (const edge of replacementEdges) {
       keptEdges.push(edge);
     }
     edges = keptEdges;
-    selectedNodes.length = 0;
-    for (const replacement of replacementNodes) {
-      selectedNodes.push(replacement);
-    }
-    selectedNodes = selectedNodes;
+    selectedNodes = replacementNodes;
     closeContextMenu();
   }
 
@@ -1265,16 +1222,8 @@
       };
     }
 
-    clearNodeSelection(nodes);
-    for (const node of pastedNodes) {
-      nodes.push(node);
-    }
-    commitNodes();
-    clearEdgeSelection(edges);
-    for (const edge of pastedEdges) {
-      edges.push(edge);
-    }
-    commitEdges();
+    nodes = appendAndDeselect(nodes, pastedNodes);
+    edges = appendAndDeselect(edges, pastedEdges);
     selectedNodes = pastedNodes;
     pasteIndex += 1;
     closeContextMenu();
@@ -1285,8 +1234,7 @@
     if (selectedIds.size === 0) return;
 
     deleteNodesWithBypass(selectedIds);
-    selectedNodes.length = 0;
-    selectedNodes = selectedNodes;
+    selectedNodes = [];
     closeContextMenu();
   }
 
@@ -1364,15 +1312,11 @@
       }
     }
 
-    let nodeWriteIndex = 0;
+    const keptNodes: Node[] = [];
     for (const node of nodes) {
-      if (deletedIds.has(node.id)) continue;
-      nodes[nodeWriteIndex] = node;
-      nodeWriteIndex += 1;
+      if (!deletedIds.has(node.id)) keptNodes.push(node);
     }
-    nodes.length = nodeWriteIndex;
-
-    commitNodes();
+    nodes = keptNodes;
     for (const edge of bypassEdges) {
       keptEdges.push(edge);
     }
@@ -1494,8 +1438,6 @@
     edges = flowData.edges;
     variables = flowData.variables ?? [];
     submacros = flowData.submacros ?? [];
-    commitNodes();
-    commitEdges();
     submacros = submacros;
 
     if (flowData.viewport) {
@@ -1696,8 +1638,7 @@
     });
     const newNode = createNodeAtPosition(type, nodeData, position);
 
-    nodes.push(newNode);
-    commitNodes();
+    nodes = nodes.concat(newNode);
   }
 
   function filteredEdgeDropTemplates() {
@@ -1733,9 +1674,7 @@
     );
     const selectedNewNode = { ...newNode, selected: true };
 
-    clearNodeSelection(nodes);
-    nodes.push(selectedNewNode);
-    commitNodes();
+    nodes = appendAndDeselect(nodes, selectedNewNode);
 
     if (edgeDropMenu.sourceNodeId) {
       const newEdge = makeGraphEdge({
@@ -1745,14 +1684,10 @@
         targetHandle: FLOW_IN_HANDLE,
       });
 
-      clearEdgeSelection(edges);
-      edges.push(newEdge);
-      commitEdges();
+      edges = appendAndDeselect(edges, newEdge);
     }
 
-    selectedNodes.length = 0;
-    selectedNodes.push(selectedNewNode);
-    selectedNodes = selectedNodes;
+    selectedNodes = [selectedNewNode];
     closeEdgeDropMenu();
   }
 
@@ -1819,13 +1754,17 @@
     }
 
     if (!nodeAlreadySelected) {
-      for (const candidate of nodes) {
-        candidate.selected = candidate.id === node.id;
+      const nextNodes = nodes.slice();
+      for (let i = 0; i < nextNodes.length; i++) {
+        const candidate = nextNodes[i];
+        if (candidate.id === node.id) {
+          nextNodes[i] = { ...candidate, selected: true };
+          selectedNodes = [nextNodes[i]];
+        } else if (candidate.selected) {
+          nextNodes[i] = { ...candidate, selected: false };
+        }
       }
-      commitNodes();
-      selectedNodes.length = 0;
-      selectedNodes.push(node);
-      selectedNodes = selectedNodes;
+      nodes = nextNodes;
     }
 
     openContextMenu(event, "node");
@@ -1844,8 +1783,7 @@
     submacros = submacros;
     nodes = result.nodes;
     edges = result.edges;
-    selectedNodes.length = 0;
-    selectedNodes = selectedNodes;
+    selectedNodes = [];
     closeContextMenu();
   }
 
@@ -1855,13 +1793,12 @@
       y: window.innerHeight / 2,
     });
 
-    nodes.push({
+    nodes = nodes.concat({
       id: crypto.randomUUID(),
       type: "submacroNode",
       position,
       data: submacroNodeData(definition),
     });
-    commitNodes();
   }
 </script>
 
