@@ -150,7 +150,7 @@
   // use $state.raw for performance as recommended by xyflow docs
   let nodes = $state.raw(initialNodes);
   let edges = $state.raw(initialEdges);
-  let variables = $state.raw([] as VariableDefinition[]);
+  let variables = $state<VariableDefinition[]>([]);
   let submacros = $state.raw([] as SubmacroDefinition[]);
   let selectedNodes = $state.raw([] as typeof nodes);
   let variableSnapshot = $state({} as Record<string, MacroValue>);
@@ -254,7 +254,7 @@
     return {
       nodes: structuredClone(nodes),
       edges: structuredClone(edges),
-      variables: structuredClone(variables),
+      variables: $state.snapshot(variables),
       submacros: structuredClone(submacros),
     };
   }
@@ -450,12 +450,13 @@
     const syncedSubmacros = syncSubmacroDefinitionsFromSubflows(nodes, edges, submacros);
     submacros = syncedSubmacros;
 
+    const runVariables = $state.snapshot(variables);
     if (!runner) {
-      runner = new MacroRunner(nodes, edges, variables, syncedSubmacros, (snapshot) => {
+      runner = new MacroRunner(nodes, edges, runVariables, syncedSubmacros, (snapshot) => {
         variableSnapshot = snapshot;
       });
     }
-    runner.updateGraph(nodes, edges, variables, syncedSubmacros);
+    runner.updateGraph(nodes, edges, runVariables, syncedSubmacros);
     isRunning = true;
   }
 
@@ -1495,7 +1496,6 @@
     submacros = flowData.submacros ?? [];
     commitNodes();
     commitEdges();
-    variables = variables;
     submacros = submacros;
 
     if (flowData.viewport) {
@@ -1505,7 +1505,7 @@
 
     lastHistorySnapshot = currentEditorSnapshot();
     lastHistorySignature = JSON.stringify(lastHistorySnapshot);
-    runner?.updateGraph(nodes, edges, variables, submacros);
+    runner?.updateGraph(nodes, edges, $state.snapshot(variables), submacros);
   }
 
   async function saveMacro() {
@@ -1968,7 +1968,7 @@
     </Panel>
     <Panel position="top-left">
       {#if showVariables}
-        <VariablesPanel bind:variables snapshot={variableSnapshot} />
+        <VariablesPanel bind:variables snapshot={variableSnapshot} onChange={scheduleHistoryCommit} />
       {/if}
       {#if showMousePositionPanel}
         <div class="mouse-position-panel">

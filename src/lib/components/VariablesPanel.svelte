@@ -4,10 +4,11 @@
 
   interface Props {
     variables: VariableDefinition[];
+    onChange: () => void;
     snapshot?: Record<string, MacroValue>;
   }
 
-  let { variables = $bindable([]), snapshot = {} }: Props = $props();
+  let { variables = $bindable([]), onChange, snapshot = {} }: Props = $props();
 
   const valueTypes: ValueType[] = [
     "boolean",
@@ -29,41 +30,26 @@
       defaultValue: 0,
       scope: "macro",
     });
-    variables = variables;
+    onChange();
   }
 
-  function updateVariable(id: string, patch: Partial<VariableDefinition>) {
-    for (const variable of variables) {
-      if (variable.id !== id) continue;
-      Object.assign(variable, patch);
-      variables = variables;
-      return;
+  function deleteVariable(index: number) {
+    for (let i = index; i < variables.length - 1; i++) {
+      variables[i] = variables[i + 1];
     }
-  }
-
-  function deleteVariable(id: string) {
-    let writeIndex = 0;
-    for (const variable of variables) {
-      if (variable.id === id) continue;
-      variables[writeIndex] = variable;
-      writeIndex += 1;
-    }
-    if (writeIndex === variables.length) return;
-    variables.length = writeIndex;
-    variables = variables;
+    variables.pop();
+    onChange();
   }
 
   function changeType(variable: VariableDefinition, type: ValueType) {
-    updateVariable(variable.id, {
-      type,
-      defaultValue: coerceValueByType(variable.defaultValue ?? defaultValueForType(type), type),
-    });
+    variable.type = type;
+    variable.defaultValue = coerceValueByType(variable.defaultValue ?? defaultValueForType(type), type);
+    onChange();
   }
 
   function changeDefault(variable: VariableDefinition, raw: string) {
-    updateVariable(variable.id, {
-      defaultValue: coerceValueByType(parseLiteral(raw), variable.type),
-    });
+    variable.defaultValue = coerceValueByType(parseLiteral(raw), variable.type);
+    onChange();
   }
 </script>
 
@@ -80,16 +66,16 @@
     <div class="empty">No variables yet.</div>
   {:else}
     <div class="variable-list">
-      {#each variables as variable (variable.id)}
+      {#each variables as variable, index (variable.id)}
         <div class="variable-row">
           <input
             class="name"
             type="text"
             value={variable.name}
-            oninput={(event) =>
-              updateVariable(variable.id, {
-                name: event.currentTarget.value,
-              })}
+            oninput={(event) => {
+              variable.name = event.currentTarget.value;
+              onChange();
+            }}
           />
 
           <select
@@ -103,10 +89,10 @@
 
           <select
             value={variable.scope}
-            onchange={(event) =>
-              updateVariable(variable.id, {
-                scope: event.currentTarget.value as VariableScope,
-              })}
+            onchange={(event) => {
+              variable.scope = event.currentTarget.value as VariableScope;
+              onChange();
+            }}
           >
             {#each scopes as scope}
               <option value={scope}>{scope}</option>
@@ -126,7 +112,7 @@
 
           <button
             class="delete-btn"
-            onclick={() => deleteVariable(variable.id)}
+            onclick={() => deleteVariable(index)}
             title="Delete variable"
           >
             Delete
