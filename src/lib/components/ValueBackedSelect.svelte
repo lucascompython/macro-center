@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { useStore } from "@xyflow/svelte";
+  import { useSvelteFlowStore } from "@xyflow/svelte";
   import { getContext } from "svelte";
   import { VALUE_SOURCE_CONTEXT, type ValueSourceContext } from "$lib/editor-context";
   import { resolveConnectedValuePreview } from "$lib/value-sources";
@@ -19,7 +19,7 @@
 
   let { nodeId, inputName, value, options, onChange }: Props = $props();
 
-  const store = useStore();
+  const store = useSvelteFlowStore();
   const valueSources = getContext<ValueSourceContext | undefined>(VALUE_SOURCE_CONTEXT);
 
   const connected = $derived.by(() =>

@@ -43,7 +43,10 @@
 
   function changeType(variable: VariableDefinition, type: ValueType) {
     variable.type = type;
-    variable.defaultValue = coerceValueByType(variable.defaultValue ?? defaultValueForType(type), type);
+    variable.defaultValue = coerceValueByType(
+      variable.defaultValue ?? defaultValueForType(type),
+      type,
+    );
     onChange();
   }
 
@@ -110,11 +113,7 @@
             {valueToInput(snapshot[variable.name] ?? variable.defaultValue)}
           </div>
 
-          <button
-            class="delete-btn"
-            onclick={() => deleteVariable(index)}
-            title="Delete variable"
-          >
+          <button class="delete-btn" onclick={() => deleteVariable(index)} title="Delete variable">
             Delete
           </button>
         </div>

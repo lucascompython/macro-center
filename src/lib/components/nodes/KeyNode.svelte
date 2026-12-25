@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Handle, Position, useSvelteFlow, useStore } from "@xyflow/svelte";
+  import { Handle, Position, useSvelteFlow, useSvelteFlowStore } from "@xyflow/svelte";
   import { getContext } from "svelte";
   import BaseNode from "./BaseNode.svelte";
   import { VALUE_SOURCE_CONTEXT, type ValueSourceContext } from "$lib/editor-context";
@@ -15,7 +15,7 @@
   let { id, data }: Props = $props();
 
   const { updateNodeData } = useSvelteFlow();
-  const store = useStore();
+  const store = useSvelteFlowStore();
   const valueSources = getContext<ValueSourceContext | undefined>(VALUE_SOURCE_CONTEXT);
 
   const connectedKey = $derived.by(() =>

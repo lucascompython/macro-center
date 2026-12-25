@@ -2,6 +2,7 @@
   "name": "macro-center",
   "version": "0.1.0",
   "description": "A Visual Programming Tool for keyboard and mouse macros",
+  "license": "GPL-3.0-only",
   "author": {
     "name": "Lucas de Linhares",
     "email": "lucasdelinhares@gmail.com",
@@ -18,27 +19,26 @@
     "lint": "oxlint",
     "fmt": "oxfmt"
   },
-  "license": "GPL-3.0-only",
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-fs": "^2.8.0",
     "@tauri-apps/plugin-global-shortcut": "^2.4.1",
     "@tauri-apps/plugin-opener": "^2.7.3",
-    "@xyflow/svelte": "^1.7.1"
+    "@xyflow/svelte": "^2.1.0"
   },
   "devDependencies": {
-    "@sveltejs/adapter-static": "^3.0.11",
+    "@sveltejs/adapter-static": "^4.0.2",
     "@sveltejs/kit": "^2.70.4",
     "@sveltejs/vite-plugin-svelte": "^7.4.0",
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2.13.1",
-    "oxfmt": "^0.49.0",
+    "oxfmt": "^0.84.0",
     "oxlint": "^1.99.0",
     "svelte": "^5.63.0",
     "svelte-check": "^4.8.2",
     "tailwindcss": "^4.3.5",
-    "typescript": "^6.0.3",
+    "typescript": "^7.1.2",
     "vite": "^8.4.6"
   }
 }

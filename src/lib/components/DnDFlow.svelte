@@ -1905,8 +1905,8 @@
     </svg>
     <Controls />
     <Panel position="top-right">
-      <button class="panel-btn" disabled={undoStack.length === 0} onclick={undo}> Undo </button>
-      <button class="panel-btn" disabled={redoStack.length === 0} onclick={redo}> Redo </button>
+      <button class="panel-btn" disabled={undoStack.length === 0} onclick={undo}>Undo</button>
+      <button class="panel-btn" disabled={redoStack.length === 0} onclick={redo}>Redo</button>
       <div class="record-dropdown">
         <button
           class="panel-btn record-btn"
@@ -1932,9 +1932,7 @@
       <button class="panel-btn" disabled={isRecording} onclick={toggleExecution}>
         {isRunning ? "Stop" : "Run"}
       </button>
-      <button class="panel-btn" onclick={() => (showVariables = !showVariables)}>
-        Variables
-      </button>
+      <button class="panel-btn" onclick={() => (showVariables = !showVariables)}>Variables</button>
       <button class="panel-btn" onclick={() => (showMousePositionPanel = !showMousePositionPanel)}>
         Mouse
       </button>
@@ -1958,7 +1956,7 @@
         </button>
         {#if showExportOptions}
           <div class="record-menu export-menu" role="menu">
-            <button role="menuitem" onclick={exportStandaloneMacro}> Standalone macro </button>
+            <button role="menuitem" onclick={exportStandaloneMacro}>Standalone macro</button>
             <button role="menuitem" onclick={exportPortableMacroBundle}>
               Portable macro bundle
             </button>
@@ -1968,7 +1966,11 @@
     </Panel>
     <Panel position="top-left">
       {#if showVariables}
-        <VariablesPanel bind:variables snapshot={variableSnapshot} onChange={scheduleHistoryCommit} />
+        <VariablesPanel
+          bind:variables
+          snapshot={variableSnapshot}
+          onChange={scheduleHistoryCommit}
+        />
       {/if}
       {#if showMousePositionPanel}
         <div class="mouse-position-panel">
@@ -2167,9 +2169,7 @@
         aria-labelledby="recording-dialog-title"
       >
         <h2 id="recording-dialog-title">Set Keybind</h2>
-        <div class="recording-summary">
-          {pendingRecordedMacro.actions.length} actions recorded
-        </div>
+        <div class="recording-summary">{pendingRecordedMacro.actions.length} actions recorded</div>
         <button
           class="shortcut-capture"
           class:recording={recordingShortcut}
@@ -2186,7 +2186,7 @@
         </button>
         <div class="dialog-actions">
           <button class="panel-btn" onclick={discardRecordedMacro}>Discard</button>
-          <button class="panel-btn" onclick={() => createRecordedMacro("")}> Skip Keybind </button>
+          <button class="panel-btn" onclick={() => createRecordedMacro("")}>Skip Keybind</button>
           <button
             class="panel-btn primary"
             disabled={!shortcutReady()}

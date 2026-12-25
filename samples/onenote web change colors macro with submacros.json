@@ -30,10 +30,7 @@
         "x": 325,
         "y": 200
       },
-      "origin": [
-        0.5,
-        0.5
-      ],
+      "origin": [0.5, 0.5],
       "measured": {
         "width": 248,
         "height": 179
@@ -52,10 +49,7 @@
         "title": "Mouse Click",
         "button": "left"
       },
-      "origin": [
-        0.5,
-        0.5
-      ],
+      "origin": [0.5, 0.5],
       "measured": {
         "width": 282,
         "height": 152
@@ -75,10 +69,7 @@
         "subline": "Trigger macro",
         "shortcut": "Ctrl+2"
       },
-      "origin": [
-        0.5,
-        0.5
-      ],
+      "origin": [0.5, 0.5],
       "measured": {
         "width": 202,
         "height": 124
@@ -97,10 +88,7 @@
         "x": 375,
         "y": 200
       },
-      "origin": [
-        0.5,
-        0.5
-      ],
+      "origin": [0.5, 0.5],
       "measured": {
         "width": 248,
         "height": 179
@@ -119,10 +107,7 @@
         "title": "Mouse Click",
         "button": "left"
       },
-      "origin": [
-        0.5,
-        0.5
-      ],
+      "origin": [0.5, 0.5],
       "measured": {
         "width": 282,
         "height": 152
@@ -142,10 +127,7 @@
         "subline": "Trigger macro",
         "shortcut": "Ctrl+3"
       },
-      "origin": [
-        0.5,
-        0.5
-      ],
+      "origin": [0.5, 0.5],
       "measured": {
         "width": 202,
         "height": 124
@@ -165,10 +147,7 @@
         "x": 415,
         "y": 200
       },
-      "origin": [
-        0.5,
-        0.5
-      ],
+      "origin": [0.5, 0.5],
       "measured": {
         "width": 248,
         "height": 179
@@ -187,10 +166,7 @@
         "title": "Mouse Click",
         "button": "left"
       },
-      "origin": [
-        0.5,
-        0.5
-      ],
+      "origin": [0.5, 0.5],
       "measured": {
         "width": 282,
         "height": 152
@@ -210,10 +186,7 @@
         "subline": "Trigger macro",
         "shortcut": "Ctrl+4"
       },
-      "origin": [
-        0.5,
-        0.5
-      ],
+      "origin": [0.5, 0.5],
       "measured": {
         "width": 202,
         "height": 124
@@ -233,10 +206,7 @@
         "x": 450,
         "y": 200
       },
-      "origin": [
-        0.5,
-        0.5
-      ],
+      "origin": [0.5, 0.5],
       "measured": {
         "width": 248,
         "height": 179
@@ -255,10 +225,7 @@
         "title": "Mouse Click",
         "button": "left"
       },
-      "origin": [
-        0.5,
-        0.5
-      ],
+      "origin": [0.5, 0.5],
       "measured": {
         "width": 282,
         "height": 152
@@ -302,10 +269,7 @@
         "x": 225,
         "y": 175
       },
-      "origin": [
-        0.5,
-        0.5
-      ],
+      "origin": [0.5, 0.5],
       "measured": {
         "width": 248,
         "height": 179
@@ -326,10 +290,7 @@
         "title": "Mouse Click",
         "button": "left"
       },
-      "origin": [
-        0.5,
-        0.5
-      ],
+      "origin": [0.5, 0.5],
       "measured": {
         "width": 282,
         "height": 152
@@ -350,10 +311,7 @@
         "title": "Delay",
         "delay": 50
       },
-      "origin": [
-        0.5,
-        0.5
-      ],
+      "origin": [0.5, 0.5],
       "measured": {
         "width": 321,
         "height": 114
@@ -401,10 +359,7 @@
         "title": "Get Variable",
         "variableName": "top_bar_x"
       },
-      "origin": [
-        0.5,
-        0.5
-      ],
+      "origin": [0.5, 0.5],
       "parentId": "bb3d4da3-3815-44f7-bdfc-78cd5e3dc7ce",
       "extent": "parent",
       "measured": {
@@ -425,10 +380,7 @@
         "title": "Get Variable",
         "variableName": "top_bar_y"
       },
-      "origin": [
-        0.5,
-        0.5
-      ],
+      "origin": [0.5, 0.5],
       "parentId": "bb3d4da3-3815-44f7-bdfc-78cd5e3dc7ce",
       "extent": "parent",
       "measured": {
@@ -720,10 +672,7 @@
             "x": 225,
             "y": 175
           },
-          "origin": [
-            0.5,
-            0.5
-          ],
+          "origin": [0.5, 0.5],
           "measured": {
             "width": 248,
             "height": 179
@@ -742,10 +691,7 @@
             "title": "Mouse Click",
             "button": "left"
           },
-          "origin": [
-            0.5,
-            0.5
-          ],
+          "origin": [0.5, 0.5],
           "measured": {
             "width": 282,
             "height": 152
@@ -764,10 +710,7 @@
             "title": "Delay",
             "delay": 50
           },
-          "origin": [
-            0.5,
-            0.5
-          ],
+          "origin": [0.5, 0.5],
           "measured": {
             "width": 321,
             "height": 114
@@ -786,10 +729,7 @@
             "title": "Get Variable",
             "variableName": "top_bar_x"
           },
-          "origin": [
-            0.5,
-            0.5
-          ],
+          "origin": [0.5, 0.5],
           "measured": {
             "width": 268,
             "height": 114
@@ -808,10 +748,7 @@
             "title": "Get Variable",
             "variableName": "top_bar_y"
           },
-          "origin": [
-            0.5,
-            0.5
-          ],
+          "origin": [0.5, 0.5],
           "measured": {
             "width": 268,
             "height": 114
@@ -866,9 +803,7 @@
         }
       ],
       "variables": [],
-      "entryNodeIds": [
-        "03935a08-6166-4803-8681-a871963a9522"
-      ],
+      "entryNodeIds": ["03935a08-6166-4803-8681-a871963a9522"],
       "triggerOutputs": [
         {
           "id": "done",

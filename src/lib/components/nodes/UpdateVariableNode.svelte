@@ -49,7 +49,8 @@
       class="nodrag"
       value={data.operation ?? "increment"}
       onchange={(event) =>
-        patch({ operation: event.currentTarget.value as UpdateVariableOperation })}
+        patch({ operation: event.currentTarget.value as UpdateVariableOperation })
+      }
     >
       {#each operations as operation}
         <option value={operation}>{operation}</option>
