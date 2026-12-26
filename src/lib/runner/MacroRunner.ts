@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Edge, Node } from "@xyflow/svelte";
-import { register, unregisterAll, type ShortcutEvent } from "@tauri-apps/plugin-global-shortcut";
+import { isRegistered, register, unregister } from "@tauri-apps/plugin-global-shortcut";
 import {
   FLOW_OUT_HANDLE,
   edgeKind,
@@ -102,22 +102,69 @@ class GraphIndex {
   }
 }
 
+const STOP_SHORTCUT = "Ctrl+Shift+F12";
+
+class MacroRun {
+  cancelled = false;
+  private wake?: () => void;
+  private stepsUntilYield = 128;
+
+  cancel() {
+    this.cancelled = true;
+    this.wake?.();
+  }
+
+  wait(ms: number) {
+    return new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        this.wake = undefined;
+        resolve();
+      }, ms);
+      this.wake = () => {
+        clearTimeout(timer);
+        this.wake = undefined;
+        resolve();
+      };
+    });
+  }
+
+  // Let shortcut events through even in loops containing only synchronous nodes.
+  needsYield() {
+    if (this.cancelled) throw this;
+    if (--this.stepsUntilYield > 0) return false;
+    this.stepsUntilYield = 128;
+    return true;
+  }
+}
+
 class ExecutionContext {
   readonly values = new Map<string, MacroValue>();
   readonly definitions = new Map<string, VariableDefinition>();
   readonly submacroOutputs = new Map<string, Record<string, MacroValue>>();
   readonly shellOutputs = new Map<string, ShellCommandOutput>();
   readonly triggeredOutputs = new Set<string>();
-  stepCount = 0;
+  readonly root: ExecutionContext;
 
   constructor(
     readonly graph: GraphIndex,
     variables: VariableDefinition[],
+    readonly run: MacroRun,
     readonly parent?: ExecutionContext,
     readonly inputValues: Record<string, MacroValue> = {},
   ) {
+    this.root = parent?.root ?? this;
     for (const variable of variables) {
       this.definitions.set(variable.name, variable);
+      this.values.set(variable.name, this.initialValue(variable));
+    }
+  }
+
+  reset() {
+    this.values.clear();
+    this.submacroOutputs.clear();
+    this.shellOutputs.clear();
+    this.triggeredOutputs.clear();
+    for (const variable of this.definitions.values()) {
       this.values.set(variable.name, this.initialValue(variable));
     }
   }
@@ -186,10 +233,12 @@ export class MacroRunner {
   private submacros: SubmacroDefinition[];
   private graph: GraphIndex;
   private submacroGraphs = new Map<string, GraphIndex>();
-  private isRunning = false;
-  private registeredShortcuts: string[] = [];
-  private rootContext?: ExecutionContext;
-  private readonly maxSteps = 50_000;
+  private readonly active = new Map<string, MacroRun>();
+  private readonly registeredShortcuts: string[] = [];
+  private readonly pressedKeys = new Map<string, MacroRun>();
+  private readonly pressedButtons = new Map<string, MacroRun>();
+  private generation = 0;
+  private registration = Promise.resolve();
 
   constructor(
     nodes: Node[],
@@ -197,6 +246,7 @@ export class MacroRunner {
     variables: VariableDefinition[] = [],
     submacros: SubmacroDefinition[] = [],
     private readonly onSnapshot?: SnapshotCallback,
+    private readonly onStop?: (error?: string) => void,
   ) {
     this.nodes = nodes;
     this.edges = edges;
@@ -218,55 +268,100 @@ export class MacroRunner {
     this.submacros = submacros;
     this.graph = new GraphIndex(nodes, edges);
     this.rebuildSubmacroIndexes();
-    void this.refreshShortcuts();
-  }
+    this.cleanup();
+    const generation = this.generation;
+    this.registration = this.registration.then(async () => {
+      if (generation !== this.generation) return;
+      let shortcut = STOP_SHORTCUT;
+      try {
+        await register(STOP_SHORTCUT, (event) => {
+          if (generation === this.generation && event.state === "Pressed") {
+            this.cleanup();
+            this.onStop?.();
+          }
+        });
+        this.registeredShortcuts.push(STOP_SHORTCUT);
 
-  public async refreshShortcuts() {
-    try {
-      await unregisterAll();
-      this.registeredShortcuts = [];
-
-      for (const node of this.nodes) {
-        if (node.type !== "keyBindNode") continue;
-
-        const shortcut = node.data.shortcut as string | undefined;
-        if (!shortcut) continue;
-
-        try {
-          await register(shortcut, (event: ShortcutEvent) => {
-            if (event.state === "Pressed") {
-              void this.runMacro(node.id);
+        for (const node of this.nodes) {
+          if (generation !== this.generation) return;
+          if (node.type !== "keyBindNode" || !node.data.shortcut) continue;
+          shortcut = String(node.data.shortcut);
+          if (shortcut.toLowerCase() === STOP_SHORTCUT.toLowerCase()) {
+            throw new Error("Reserved for emergency stop");
+          }
+          // Native parsing also catches aliases like Shift+Control+F12.
+          if (await isRegistered(shortcut)) throw new Error("Shortcut already in use");
+          if (generation !== this.generation) return;
+          let down = false;
+          await register(shortcut, (event) => {
+            if (generation !== this.generation) return;
+            const pressed = event.state === "Pressed";
+            if (down === pressed) return;
+            down = pressed;
+            const mode = node.data.executionMode;
+            const current = this.active.get(node.id);
+            if (current && ((pressed && mode === "toggle") || (!pressed && mode === "hold"))) {
+              this.cancelRun(node.id, current);
+            } else if (pressed && !current) {
+              void this.runMacro(node, mode === "toggle" || mode === "hold");
             }
           });
           this.registeredShortcuts.push(shortcut);
-        } catch (error) {
-          console.error(`Failed to register shortcut ${shortcut}:`, error);
+        }
+      } catch (error) {
+        if (generation === this.generation) {
+          this.cleanup();
+          this.onStop?.(`Cannot register ${shortcut}. ${String(error)}`);
         }
       }
-    } catch (error) {
-      console.error("Error refreshing shortcuts:", error);
+    });
+    return this.registration;
+  }
+
+  private cancelRun(id: string, run: MacroRun) {
+    run.cancel();
+    this.active.delete(id);
+    this.releaseInputs(run);
+  }
+
+  private releaseInputs(run?: MacroRun) {
+    for (const [key, owner] of this.pressedKeys) {
+      if (run && owner !== run) continue;
+      this.pressedKeys.delete(key);
+      void invoke("simulate_key_action", { key, mode: "release" }).catch(console.error);
+    }
+    for (const [button, owner] of this.pressedButtons) {
+      if (run && owner !== run) continue;
+      this.pressedButtons.delete(button);
+      void invoke("simulate_mouse_click", { button, mode: "release" }).catch(console.error);
     }
   }
 
-  public async runMacro(startNodeId: string) {
-    if (this.isRunning) return;
-    this.isRunning = true;
-
-    const context = new ExecutionContext(this.graph, this.variables);
-    this.rootContext = context;
-    this.emitSnapshot(context);
-
+  private async runMacro(node: Node, repeat: boolean) {
+    const run = new MacroRun();
+    this.active.set(node.id, run);
+    const interval = Math.min(2147483647, Math.max(1, Number(node.data.intervalMs) || 250));
+    let deadline = performance.now();
     try {
-      await this.executeNode(startNodeId, context);
+      const context = new ExecutionContext(this.graph, this.variables, run);
+      this.emitSnapshot(context);
+      do {
+        await this.executeNode(node.id, context);
+        if (!repeat || run.cancelled) break;
+        // Skip missed ticks instead of overlapping runs or bursting to catch up.
+        deadline += interval;
+        const now = performance.now();
+        if (deadline < now) deadline += Math.ceil((now - deadline) / interval) * interval;
+        await run.wait(deadline - now);
+        if (!run.cancelled) context.reset();
+      } while (!run.cancelled);
     } catch (error) {
-      if (error instanceof LoopBreakSignal || error instanceof LoopContinueSignal) {
-        console.error("Break/Continue was used outside of a loop.");
-      } else {
+      if (!run.cancelled) {
         console.error("Macro execution error:", error);
+        this.releaseInputs(run);
       }
     } finally {
-      this.isRunning = false;
-      this.emitSnapshot(context);
+      if (this.active.get(node.id) === run) this.active.delete(node.id);
     }
   }
 
@@ -287,9 +382,8 @@ export class MacroRunner {
   }
 
   private async executeNode(nodeId: string, context: ExecutionContext): Promise<void> {
-    if (++context.stepCount > this.maxSteps) {
-      throw new Error(`Macro stopped after ${this.maxSteps} execution steps.`);
-    }
+    if (context.run.needsYield()) await context.run.wait(0);
+    if (context.run.cancelled) throw context.run;
 
     const node = context.graph.nodesById.get(nodeId);
     if (!node) return;
@@ -358,6 +452,8 @@ export class MacroRunner {
     sourceHandle: string | null | undefined,
     context: ExecutionContext,
   ) {
+    if (context.run.needsYield()) await context.run.wait(0);
+    if (context.run.cancelled) throw context.run;
     for (const outputId of context.graph.getBoundaryOutputIds(nodeId, sourceHandle)) {
       context.triggeredOutputs.add(outputId);
     }
@@ -375,12 +471,16 @@ export class MacroRunner {
   private async executeKeyNode(node: Node, context: ExecutionContext) {
     const key = String(this.getInputValue(node, "key", node.data.key ?? "", context));
     const mode = String(node.data.mode ?? "click");
+    if (mode === "press") this.pressedKeys.set(key, context.run);
+    if (mode === "release") this.pressedKeys.delete(key);
     await invoke("simulate_key_action", { key, mode });
   }
 
   private async executeMousePressNode(node: Node, context: ExecutionContext) {
     const button = String(this.getInputValue(node, "button", node.data.button ?? "left", context));
     const mode = String(node.data.mode ?? "click");
+    if (mode === "press") this.pressedButtons.set(button, context.run);
+    if (mode === "release") this.pressedButtons.delete(button);
     await invoke("simulate_mouse_click", { button, mode });
   }
 
@@ -400,7 +500,7 @@ export class MacroRunner {
   private async executeDelayNode(node: Node, context: ExecutionContext) {
     const delayMs =
       Number(this.getInputValue(node, "delay", node.data.delay ?? 1000, context)) || 0;
-    await this.delay(Math.max(0, delayMs));
+    await context.run.wait(Math.max(0, delayMs));
   }
 
   private executeSetVariableNode(node: Node, context: ExecutionContext) {
@@ -411,7 +511,7 @@ export class MacroRunner {
     const fallback = data.value ?? defaultValueForType(data.valueType ?? "text");
     const value = this.getInputValue(node, "value", fallback, context);
     context.setVariable(name, value, data.scope ?? "macro");
-    this.emitSnapshot(this.rootContext ?? context);
+    this.emitSnapshot(context.root);
   }
 
   private executeUpdateVariableNode(node: Node, context: ExecutionContext) {
@@ -445,7 +545,7 @@ export class MacroRunner {
     }
 
     context.setVariable(name, next);
-    this.emitSnapshot(this.rootContext ?? context);
+    this.emitSnapshot(context.root);
   }
 
   private async executeConditionalNode(node: Node, context: ExecutionContext) {
@@ -464,7 +564,7 @@ export class MacroRunner {
 
     for (let index = 0; index < iterations; index += 1) {
       context.setVariable(indexName, index);
-      this.emitSnapshot(this.rootContext ?? context);
+      this.emitSnapshot(context.root);
 
       try {
         await this.continueFrom(node.id, "body", context);
@@ -487,7 +587,7 @@ export class MacroRunner {
     for (let index = 0; index < items.length; index += 1) {
       context.setVariable(itemName, items[index] ?? null);
       context.setVariable(indexName, index);
-      this.emitSnapshot(this.rootContext ?? context);
+      this.emitSnapshot(context.root);
 
       try {
         await this.continueFrom(node.id, "body", context);
@@ -507,7 +607,7 @@ export class MacroRunner {
 
     for (let index = 0; index < maxIterations; index += 1) {
       context.setVariable(indexName, index);
-      this.emitSnapshot(this.rootContext ?? context);
+      this.emitSnapshot(context.root);
 
       if (!this.evaluateConditionForNode(node, context)) break;
 
@@ -542,7 +642,13 @@ export class MacroRunner {
       );
     }
 
-    const childContext = new ExecutionContext(graph, definition.variables, context, inputValues);
+    const childContext = new ExecutionContext(
+      graph,
+      definition.variables,
+      context.run,
+      context,
+      inputValues,
+    );
 
     for (const entryNodeId of definition.entryNodeIds) {
       await this.executeNode(entryNodeId, childContext);
@@ -675,11 +781,19 @@ export class MacroRunner {
     this.onSnapshot?.(context.snapshot());
   }
 
-  private delay(ms: number) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-  }
-
   public cleanup() {
-    void unregisterAll();
+    // Invalidate queued callbacks synchronously, then serialize native registration changes.
+    this.generation++;
+    for (const run of this.active.values()) run.cancel();
+    this.active.clear();
+    this.releaseInputs();
+    this.registration = this.registration
+      .then(async () => {
+        if (!this.registeredShortcuts.length) return;
+        await unregister(this.registeredShortcuts);
+        this.registeredShortcuts.length = 0;
+      })
+      .catch((error) => console.error("Shortcut cleanup failed:", error));
+    return this.registration;
   }
 }

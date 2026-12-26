@@ -88,9 +88,51 @@
       <span class="keybind-label">{display || "Click to record"}</span>
     </button>
   </div>
+  <label class="input-container">
+    Mode
+    <select
+      class="nodrag"
+      value={data.executionMode ?? "once"}
+      onchange={(e) => updateNodeData(id, { executionMode: e.currentTarget.value })}
+    >
+      <option value="once">Once</option>
+      <option value="hold">Hold</option>
+      <option value="toggle">Toggle</option>
+    </select>
+  </label>
+  {#if data.executionMode === "hold" || data.executionMode === "toggle"}
+    <label class="input-container">
+      Interval (ms)
+      <input
+        class="nodrag"
+        type="number"
+        min="1"
+        max="2147483647"
+        value={data.intervalMs ?? 250}
+        onchange={(e) => {
+          const field = e.currentTarget;
+          if (!field.value || !field.validity.valid) {
+            field.value = String(data.intervalMs ?? 250);
+            return;
+          }
+          updateNodeData(id, { intervalMs: field.valueAsNumber });
+        }}
+      />
+    </label>
+  {/if}
 </BaseNode>
 
 <style>
+  .input-container input[type="number"] {
+    width: 7rem;
+    margin-left: 0.5rem;
+    padding: 0.2rem 0.4rem;
+    border: 1px solid #555;
+    border-radius: 0.25rem;
+    background: #4c4d4f;
+    color: white;
+  }
+
   .keybind-row {
     padding: 0.35rem 0.5rem;
   }

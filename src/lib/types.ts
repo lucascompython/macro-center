@@ -31,6 +31,8 @@ export interface BaseNodeData {
 }
 
 export interface KeyBindNodeData extends BaseNodeData {
+  executionMode?: "once" | "hold" | "toggle";
+  intervalMs?: number;
   shortcut: string;
 }
 

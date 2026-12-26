@@ -415,6 +415,7 @@
 
   let runner: MacroRunner | undefined = $state();
   let isRunning = $state(false);
+  let executionError = $state("");
   let isRecording = $state(false);
   let recordingMode = $state<RecordingMouseMode>("movesBeforeClicks");
   let showRecordOptions = $state(false);
@@ -433,10 +434,21 @@
 
     const runVariables = $state.snapshot(variables);
     if (!runner) {
-      runner = new MacroRunner(nodes, edges, runVariables, syncedSubmacros, (snapshot) => {
-        variableSnapshot = snapshot;
-      });
+      runner = new MacroRunner(
+        nodes,
+        edges,
+        runVariables,
+        syncedSubmacros,
+        (snapshot) => {
+          variableSnapshot = snapshot;
+        },
+        (error) => {
+          isRunning = false;
+          executionError = error ?? "";
+        },
+      );
     }
+    executionError = "";
     runner.updateGraph(nodes, edges, runVariables, syncedSubmacros);
     isRunning = true;
   }
@@ -1447,7 +1459,7 @@
 
     lastHistorySnapshot = currentEditorSnapshot();
     lastHistorySignature = JSON.stringify(lastHistorySnapshot);
-    runner?.updateGraph(nodes, edges, $state.snapshot(variables), submacros);
+    if (isRunning) runner?.updateGraph(nodes, edges, $state.snapshot(variables), submacros);
   }
 
   async function saveMacro() {
@@ -1865,8 +1877,13 @@
           </div>
         {/if}
       </div>
-      <button class="panel-btn" disabled={isRecording} onclick={toggleExecution}>
-        {isRunning ? "Stop" : "Run"}
+      <button
+        class="panel-btn"
+        disabled={isRecording}
+        onclick={toggleExecution}
+        title="Stop all macros with Ctrl+Shift+F12"
+      >
+        {isRunning ? "Stop · Ctrl+Shift+F12" : "Run"}
       </button>
       <button class="panel-btn" onclick={() => (showVariables = !showVariables)}>Variables</button>
       <button class="panel-btn" onclick={() => (showMousePositionPanel = !showMousePositionPanel)}>
@@ -1965,6 +1982,9 @@
     <MiniMap />
   </SvelteFlow>
 
+  {#if executionError}
+    <div class="recording-error" role="alert">{executionError}</div>
+  {/if}
   {#if recordingError}
     <div class="recording-error" role="status">
       {recordingError}
