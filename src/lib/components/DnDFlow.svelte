@@ -413,7 +413,7 @@
   // DnD Hook
   const { screenToFlowPosition, setViewport, getNode } = useSvelteFlow();
 
-  let runner: MacroRunner | undefined = $state();
+  let runner: MacroRunner | undefined;
   let isRunning = $state(false);
   let executionError = $state("");
   let isRecording = $state(false);
@@ -427,29 +427,20 @@
   let recordingShortcut = $state(false);
 
   function startExecution() {
-    if (isRunning) return;
-
-    const syncedSubmacros = syncSubmacroDefinitionsFromSubflows(nodes, edges, submacros);
-    submacros = syncedSubmacros;
-
-    const runVariables = $state.snapshot(variables);
-    if (!runner) {
-      runner = new MacroRunner(
-        nodes,
-        edges,
-        runVariables,
-        syncedSubmacros,
-        (snapshot) => {
-          variableSnapshot = snapshot;
-        },
-        (error) => {
-          isRunning = false;
-          executionError = error ?? "";
-        },
-      );
-    }
     executionError = "";
-    runner.updateGraph(nodes, edges, runVariables, syncedSubmacros);
+    variableSnapshot = {};
+    runner ??= new MacroRunner(
+      (snapshot) => {
+        variableSnapshot = snapshot;
+      },
+      (error) => {
+        executionError = error;
+      },
+      () => {
+        isRunning = false;
+      },
+    );
+    runner.start(currentProjectData());
     isRunning = true;
   }
 
@@ -1459,7 +1450,7 @@
 
     lastHistorySnapshot = currentEditorSnapshot();
     lastHistorySignature = JSON.stringify(lastHistorySnapshot);
-    if (isRunning) runner?.updateGraph(nodes, edges, $state.snapshot(variables), submacros);
+    if (isRunning) startExecution();
   }
 
   async function saveMacro() {

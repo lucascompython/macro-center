@@ -10,6 +10,14 @@ A Crossplatform Visual Programming/Scripting App for keyboard and mouse macros
 - Data nodes for storing and manipulating variables and control flow
 - Record and playback functionality for easy macro creation
 
+## Running macros
+
+Click **Run** to register the project’s shortcuts. Use **Stop** or **Ctrl+Shift+F12** to disarm all bindings and release held inputs. If a shortcut cannot be registered, the project stays disarmed.
+
+A Key Bind runs **Once** by default. **Hold** repeats until release. **Toggle** repeats until the next press. The interval measures time between starts. A slow run skips missed ticks. For a four-click-per-second target, connect a Toggle binding at 250 ms to a Mouse Click node.
+
+The editor sends the graph to Rust when you start the project. Restart execution to apply edits. One native worker schedules the bindings and owns the input simulator. Delays and shell waits let other bindings run. The editor displays variable snapshots and saves persistent values in the existing local storage.
+
 ## How to build
 
 You need the nightly toolchain of Rust installed.  

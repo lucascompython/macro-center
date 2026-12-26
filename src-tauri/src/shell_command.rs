@@ -1,5 +1,5 @@
+use rapidhash::RapidHashMap;
 use serde::Serialize;
-use std::collections::HashMap;
 use std::time::Duration;
 use tauri_plugin_shell::ShellExt;
 use tauri_plugin_shell::process::CommandEvent;
@@ -64,7 +64,7 @@ fn parse_shell_env(raw: &str) -> Result<Vec<(String, String)>, String> {
     }
 
     if env.starts_with('{') {
-        let parsed: HashMap<String, String> =
+        let parsed: RapidHashMap<String, String> =
             serde_json::from_str(env).map_err(|error| error.to_string())?;
         let mut entries = Vec::with_capacity(parsed.len());
         for (key, value) in parsed {
@@ -119,6 +119,8 @@ async fn collect_shell_command_output(
     timeout_ms: u64,
 ) -> Result<ShellCommandOutput, String> {
     let (mut rx, child) = command
+        .set_process_group(true)
+        .kill_on_drop(true)
         .set_raw_out(true)
         .spawn()
         .map_err(|error| error.to_string())?;
@@ -181,13 +183,29 @@ fn spawn_background_command(
     command: tauri_plugin_shell::process::Command,
     timeout_ms: u64,
 ) -> Result<(), String> {
-    let (_rx, child) = command.spawn().map_err(|error| error.to_string())?;
-    if timeout_ms > 0 {
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(timeout_ms)).await;
-            let _ = child.kill();
-        });
-    }
+    let (mut events, child) = command
+        .set_process_group(true)
+        .kill_on_drop(true)
+        .set_raw_out(true)
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    // Drain output without accumulating it. The session owns this task, so
+    // emergency stop also terminates children of background commands.
+    tokio::task::spawn_local(async move {
+        let drain = async {
+            while let Some(event) = events.recv().await {
+                if matches!(event, CommandEvent::Terminated(_)) {
+                    break;
+                }
+            }
+        };
+        if timeout_ms == 0 {
+            drain.await;
+        } else {
+            let _ = tokio::time::timeout(Duration::from_millis(timeout_ms), drain).await;
+        }
+        drop(child);
+    });
     Ok(())
 }
 
@@ -199,9 +217,8 @@ fn background_shell_output() -> ShellCommandOutput {
     }
 }
 
-#[tauri::command]
 pub async fn execute_shell_command(
-    app: tauri::AppHandle,
+    app: &tauri::AppHandle,
     command: String,
     timeout_ms: u64,
     env: String,
