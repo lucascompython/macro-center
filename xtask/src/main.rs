@@ -200,6 +200,30 @@ fn run_clippy(_args: ClippyArgs) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn release_linker_flags(target: &str) -> &'static str {
+    if target.contains("linux") {
+        "-Clink-args=-fuse-ld=lld -Clink-args=-Wl,--icf=all,-z,pack-relative-relocs"
+    } else if target.contains("windows-msvc") {
+        "-Clink-arg=/OPT:REF -Clink-arg=/OPT:ICF"
+    } else {
+        ""
+    }
+}
+
+fn target_binary_path(project_root: &Path, target: &str) -> std::path::PathBuf {
+    let ext = if target.contains("windows") {
+        "exe"
+    } else {
+        ""
+    };
+    project_root
+        .join("target")
+        .join(target)
+        .join("release")
+        .join(BINARY_NAME)
+        .with_extension(ext)
+}
+
 fn build_min_size(args: MinSizeArgs) -> Result<(), Box<dyn Error>> {
     let target = args.target.as_deref().unwrap_or_else(|| {
         if cfg!(target_os = "windows") {
@@ -215,21 +239,21 @@ fn build_min_size(args: MinSizeArgs) -> Result<(), Box<dyn Error>> {
 
     let project_root = env::current_dir()?;
 
-    let app_rustflags = "-Csymbol-mangling-version=v0 -Zunstable-options -Cdebuginfo=0 -Cpanic=immediate-abort -Zfmt-debug=none -Zlocation-detail=none -Clink-args=-fuse-ld=lld -Clink-args=-Wl,--icf=all,-z,pack-relative-relocs -Copt-level=z";
+    let mut app_rustflags = "-Csymbol-mangling-version=v0 -Zunstable-options -Cdebuginfo=0 -Cpanic=immediate-abort -Zfmt-debug=none -Zlocation-detail=none -Copt-level=z".to_string();
+    let linker_flags = release_linker_flags(target);
+    if !linker_flags.is_empty() {
+        app_rustflags.push(' ');
+        app_rustflags.push_str(linker_flags);
+    }
 
     let env_vars = vec![
-        ("RUSTFLAGS", app_rustflags),
+        ("RUSTFLAGS", app_rustflags.as_str()),
         ("CARGO_UNSTABLE_BUILD_STD", "std,panic_abort"),
         ("CARGO_UNSTABLE_BUILD_STD_FEATURES", "optimize_for_size"),
         ("CARGO_UNSTABLE_TRIM_PATHS", "true"),
     ];
 
-    let binary_path = project_root
-        .join("target")
-        .join(target)
-        .join("release")
-        .join(BINARY_NAME)
-        .with_extension(std::env::consts::EXE_EXTENSION);
+    let binary_path = target_binary_path(&project_root, target);
 
     let (cargo_args, _) = split_extra_args(args.raw_args);
 
@@ -258,7 +282,12 @@ fn build_speed(args: SpeedArgs) -> Result<(), Box<dyn Error>> {
 
     let project_root = env::current_dir()?;
 
-    let mut rustflags = "-Copt-level=3 -Csymbol-mangling-version=v0 -Zunstable-options -Cdebuginfo=0 -Cpanic=immediate-abort -Zfmt-debug=none -Zlocation-detail=none -Clink-args=-fuse-ld=lld -Clink-args=-Wl,--icf=all,-z,pack-relative-relocs".to_string();
+    let mut rustflags = "-Copt-level=3 -Csymbol-mangling-version=v0 -Zunstable-options -Cdebuginfo=0 -Cpanic=immediate-abort -Zfmt-debug=none -Zlocation-detail=none".to_string();
+    let linker_flags = release_linker_flags(target);
+    if !linker_flags.is_empty() {
+        rustflags.push(' ');
+        rustflags.push_str(linker_flags);
+    }
     if args.native {
         rustflags.push_str(" -Ctarget-cpu=native");
     }
@@ -269,12 +298,7 @@ fn build_speed(args: SpeedArgs) -> Result<(), Box<dyn Error>> {
         ("CARGO_UNSTABLE_TRIM_PATHS", "true"),
     ];
 
-    let binary_path = project_root
-        .join("target")
-        .join(target)
-        .join("release")
-        .join(BINARY_NAME)
-        .with_extension(std::env::consts::EXE_EXTENSION);
+    let binary_path = target_binary_path(&project_root, target);
 
     let (cargo_args, _) = split_extra_args(args.raw_args);
 

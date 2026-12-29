@@ -1,0 +1,111 @@
+name: Build executables
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            binary: target/x86_64-unknown-linux-gnu/release/macro-center
+            artifact_name: macro-center-linux-x86_64
+          - platform: windows-x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            binary: target/x86_64-pc-windows-msvc/release/macro-center.exe
+            artifact_name: macro-center-windows-x86_64
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            libssl-dev \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libx11-dev \
+            libxi-dev \
+            libxtst-dev \
+            libxkbcommon-dev \
+            libinput-dev \
+            libudev-dev \
+            lld
+
+      - uses: oven-sh/setup-bun@v2
+
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          targets: ${{ matrix.target }}
+          components: rust-src
+
+      - uses: taiki-e/install-action@cargo-tauri
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: min-size-${{ matrix.target }}
+
+      - name: Install frontend dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build single executable (xtask min-size)
+        run: cargo xtask min-size --target ${{ matrix.target }} -- --no-bundle
+
+      - name: Upload executable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: ${{ matrix.binary }}
+          if-no-files-found: error
+          retention-days: 1
+
+  prerelease:
+    name: Publish pre-release
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Prepare release assets
+        run: |
+          mkdir -p dist
+          cp artifacts/macro-center-linux-x86_64/macro-center dist/macro-center-linux-x86_64
+          chmod +x dist/macro-center-linux-x86_64
+          cp artifacts/macro-center-windows-x86_64/macro-center.exe dist/macro-center-windows-x86_64.exe
+
+      - name: Create or update pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          TAG="v${VERSION}-pre"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --target "$GITHUB_SHA" \
+              --prerelease \
+              --title "v${VERSION} (Pre-release)" \
+              --notes "Pre-release build from commit ${GITHUB_SHA::7}."
+          fi
