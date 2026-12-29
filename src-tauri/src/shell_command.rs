@@ -4,12 +4,16 @@ use std::time::Duration;
 use tauri_plugin_shell::ShellExt;
 use tauri_plugin_shell::process::CommandEvent;
 
-#[derive(Serialize)]
+const DEFAULT_OUTPUT_LIMIT: usize = 1024 * 1024;
+const MAX_OUTPUT_LIMIT: usize = 16 * DEFAULT_OUTPUT_LIMIT;
+
+#[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShellCommandOutput {
     exit_code: Option<i32>,
     stdout: String,
     stderr: String,
+    truncated: bool,
 }
 
 fn parse_command_line(command: &str) -> Result<Vec<String>, String> {
@@ -114,69 +118,70 @@ fn parse_shell_env(raw: &str) -> Result<Vec<(String, String)>, String> {
     Ok(entries)
 }
 
-async fn collect_shell_command_output(
-    command: tauri_plugin_shell::process::Command,
+fn append_limited(stream: &mut Vec<u8>, bytes: &[u8], limit: usize) -> bool {
+    let count = bytes.len().min(limit.saturating_sub(stream.len()));
+    stream.extend_from_slice(&bytes[..count]);
+    count < bytes.len()
+}
+
+fn decode_output(bytes: Vec<u8>, limit: usize, truncated: &mut bool) -> String {
+    // Invalid bytes can expand to three-byte replacement characters.
+    let mut text = String::from_utf8(bytes)
+        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+    if text.len() > limit {
+        text.truncate(text.floor_char_boundary(limit));
+        *truncated = true;
+    }
+    text
+}
+
+// Keep consuming events after the limit so a child cannot block on a full pipe.
+async fn collect_output(
+    mut rx: tauri::async_runtime::Receiver<CommandEvent>,
     timeout_ms: u64,
+    limit: usize,
 ) -> Result<ShellCommandOutput, String> {
-    let (mut rx, child) = command
-        .set_process_group(true)
-        .kill_on_drop(true)
-        .set_raw_out(true)
-        .spawn()
-        .map_err(|error| error.to_string())?;
-    let mut exit_code = None;
+    let mut output = ShellCommandOutput::default();
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
-
-    if timeout_ms > 0 {
-        let timeout = tokio::time::sleep(Duration::from_millis(timeout_ms));
-        tokio::pin!(timeout);
-
-        loop {
-            tokio::select! {
-                _ = &mut timeout => {
-                    let _ = child.kill();
-                    return Ok(ShellCommandOutput {
-                        exit_code: Some(124),
-                        stdout: String::from_utf8_lossy(&stdout).into_owned(),
-                        stderr: format!("Command timed out after {timeout_ms}ms"),
-                    });
-                }
-                event = rx.recv() => {
-                    match event {
-                        Some(CommandEvent::Stdout(bytes)) => stdout.extend(bytes),
-                        Some(CommandEvent::Stderr(bytes)) => stderr.extend(bytes),
-                        Some(CommandEvent::Terminated(payload)) => {
-                            exit_code = payload.code;
-                            break;
-                        }
-                        Some(CommandEvent::Error(error)) => return Err(error),
-                        Some(_) => {}
-                        None => break,
-                    }
-                }
-            }
-        }
-    } else {
+    let drain = async {
         while let Some(event) = rx.recv().await {
             match event {
-                CommandEvent::Stdout(bytes) => stdout.extend(bytes),
-                CommandEvent::Stderr(bytes) => stderr.extend(bytes),
+                CommandEvent::Stdout(bytes) => {
+                    output.truncated |= append_limited(&mut stdout, &bytes, limit)
+                }
+                CommandEvent::Stderr(bytes) => {
+                    output.truncated |= append_limited(&mut stderr, &bytes, limit)
+                }
                 CommandEvent::Terminated(payload) => {
-                    exit_code = payload.code;
+                    output.exit_code = payload.code;
                     break;
                 }
                 CommandEvent::Error(error) => return Err(error),
                 _ => {}
             }
         }
+        Ok(())
+    };
+    if timeout_ms == 0 {
+        drain.await?;
+    } else {
+        match tokio::time::timeout(Duration::from_millis(timeout_ms), drain).await {
+            Ok(result) => result?,
+            Err(_) => {
+                output.exit_code = Some(124);
+                stderr.clear();
+                output.truncated |= append_limited(
+                    &mut stderr,
+                    format!("Command timed out after {timeout_ms}ms").as_bytes(),
+                    limit,
+                );
+            }
+        }
     }
-
-    Ok(ShellCommandOutput {
-        exit_code,
-        stdout: String::from_utf8_lossy(&stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&stderr).into_owned(),
-    })
+    output.stdout = decode_output(stdout, limit, &mut output.truncated);
+    output.stderr = decode_output(stderr, limit, &mut output.truncated);
+    Ok(output)
 }
 
 fn spawn_background_command(
@@ -209,14 +214,6 @@ fn spawn_background_command(
     Ok(())
 }
 
-fn background_shell_output() -> ShellCommandOutput {
-    ShellCommandOutput {
-        exit_code: None,
-        stdout: String::new(),
-        stderr: String::new(),
-    }
-}
-
 pub async fn execute_shell_command(
     app: &tauri::AppHandle,
     command: String,
@@ -224,13 +221,14 @@ pub async fn execute_shell_command(
     env: String,
     cwd: String,
     run_in_background: bool,
+    output_limit: Option<u64>,
 ) -> Result<ShellCommandOutput, String> {
     let mut parts = parse_command_line(&command)?;
     if parts.is_empty() {
         return Ok(ShellCommandOutput {
             exit_code: Some(1),
-            stdout: String::new(),
             stderr: "No command specified.".to_string(),
+            ..Default::default()
         });
     }
 
@@ -251,8 +249,86 @@ pub async fn execute_shell_command(
 
     if run_in_background {
         spawn_background_command(shell_command, timeout_ms)?;
-        return Ok(background_shell_output());
+        return Ok(ShellCommandOutput::default());
     }
 
-    collect_shell_command_output(shell_command, timeout_ms).await
+    // Keep ownership across await. A timeout or cancelled execution drops the
+    // process group guard even if the output receiver is still active.
+    let (events, child) = shell_command
+        .set_process_group(true)
+        .kill_on_drop(true)
+        .set_raw_out(true)
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    let limit = output_limit
+        .unwrap_or(DEFAULT_OUTPUT_LIMIT as u64)
+        .min(MAX_OUTPUT_LIMIT as u64);
+    let result = collect_output(events, timeout_ms, limit as usize).await;
+    drop(child);
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::mpsc;
+
+    #[test]
+    fn output_cap_handles_split_characters_and_zero_limits() {
+        let mut bytes = Vec::new();
+        assert!(append_limited(&mut bytes, b"ignored", 0));
+        assert!(bytes.is_empty());
+        assert!(append_limited(&mut bytes, "aé".as_bytes(), 2));
+        let mut truncated = false;
+        assert_eq!(decode_output(bytes, 2, &mut truncated), "a");
+        assert!(truncated);
+    }
+
+    #[tokio::test]
+    async fn capped_streams_are_independent_and_keep_draining() {
+        let (tx, rx) = mpsc::channel(1);
+        let (output, _) = tokio::join!(collect_output(rx, 0, 4), async move {
+            for event in [
+                CommandEvent::Stdout(b"abc".to_vec()),
+                CommandEvent::Stdout(b"def".to_vec()),
+                CommandEvent::Stdout(b"more".to_vec()),
+                CommandEvent::Stderr(b"error".to_vec()),
+                CommandEvent::Terminated(tauri_plugin_shell::process::TerminatedPayload {
+                    code: Some(7),
+                    signal: None,
+                }),
+            ] {
+                tx.send(event).await.unwrap();
+            }
+        });
+        let result = output.unwrap();
+        assert_eq!(result.stdout, "abcd");
+        assert_eq!(result.stderr, "erro");
+        assert_eq!(result.exit_code, Some(7));
+        assert!(result.truncated);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn timeout_retains_partial_stdout_and_closes_receiver() {
+        let (tx, rx) = mpsc::channel(1);
+        tx.send(CommandEvent::Stdout(b"partial".to_vec()))
+            .await
+            .unwrap();
+        let result = collect_output(rx, 10, DEFAULT_OUTPUT_LIMIT).await.unwrap();
+        assert_eq!(result.exit_code, Some(124));
+        assert_eq!(result.stdout, "partial");
+        assert!(result.stderr.contains("timed out"));
+        assert!(!result.truncated);
+        assert!(tx.is_closed());
+    }
+
+    #[tokio::test]
+    async fn cancelling_collection_closes_the_pipe() {
+        let (tx, rx) = mpsc::channel(1);
+        let task = tokio::spawn(collect_output(rx, 0, DEFAULT_OUTPUT_LIMIT));
+        tokio::task::yield_now().await;
+        task.abort();
+        assert!(task.await.err().unwrap().is_cancelled());
+        assert!(tx.is_closed());
+    }
 }

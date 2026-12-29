@@ -2,7 +2,7 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use rdev::{Button, Event, EventType, Key, listen};
 use serde::{Deserialize, Serialize};
@@ -21,9 +21,9 @@ type MousePositionCallback = Arc<dyn Fn(MousePositionEvent) + Send + Sync + 'sta
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RecordingMouseMode {
-    /// Keep only the last mouse position before a mouse button event.
+    /// Keep drag paths and the last position before button or wheel events.
     MovesBeforeClicks,
-    /// Keep every distinct mouse position event.
+    /// Sample movement and keep the final position.
     AllMoves,
 }
 
@@ -78,20 +78,40 @@ impl RecordedMacro {
     /// `2.0` plays twice as fast, `0.5` plays at half speed. Invalid speed
     /// values fall back to normal speed.
     pub fn playback_at_speed<B: EmitterBackend>(&self, emitter: &mut B, speed: f64) -> Result<()> {
+        for action in &self.actions {
+            if let RecordedActionKind::Key { key, .. } = &action.kind {
+                emitter.validate_key(key)?;
+            }
+        }
+        let start = Instant::now();
+        self.play_scheduled(emitter, speed, |deadline| {
+            if let Some(wait) = deadline.checked_sub(start.elapsed()) {
+                thread::sleep(wait);
+            }
+        })
+    }
+
+    fn play_scheduled<B: EmitterBackend>(
+        &self,
+        emitter: &mut B,
+        speed: f64,
+        mut wait_until: impl FnMut(Duration),
+    ) -> Result<()> {
         let speed = if speed.is_finite() && speed > 0.0 {
             speed
         } else {
             1.0
         };
-
+        let mut elapsed_ms = 0u64;
         for action in &self.actions {
-            let delay_ms = (action.delay_ms as f64 / speed).round();
-            if delay_ms > 0.0 {
-                thread::sleep(Duration::from_millis(delay_ms.min(u64::MAX as f64) as u64));
-            }
+            elapsed_ms = elapsed_ms.saturating_add(action.delay_ms);
+            let deadline = Duration::try_from_secs_f64(elapsed_ms as f64 / 1000.0 / speed)
+                .map_err(|_| {
+                    MacroCenterError::RecorderError("Playback duration out of range".into())
+                })?;
+            wait_until(deadline);
             action.kind.emit(emitter)?;
         }
-
         Ok(())
     }
 
@@ -343,6 +363,7 @@ impl RecorderBackend for RdevRecorder {
         state.pending_mouse_move = None;
         state.last_mouse_position = None;
         state.last_mouse_move_time = None;
+        state.buttons_down = [false; 5];
         state.actions.clear();
         self.event_interest.store(true, Ordering::Release);
         Ok(())
@@ -363,6 +384,9 @@ impl RecorderBackend for RdevRecorder {
             return Err(MacroCenterError::RecorderError(error));
         }
 
+        if state.mode == RecordingMouseMode::AllMoves || state.buttons_down.contains(&true) {
+            commit_pending_mouse_move(&mut state);
+        }
         state.active = false;
         state.pending_mouse_move = None;
         self.event_interest
@@ -417,6 +441,7 @@ struct RecorderState {
     last_action_time: Option<SystemTime>,
     actions: Vec<RecordedAction>,
     pending_mouse_move: Option<PendingMouseMove>,
+    buttons_down: [bool; 5],
     last_mouse_position: Option<(i32, i32)>,
     last_mouse_move_time: Option<SystemTime>,
     listener_error: Option<String>,
@@ -435,6 +460,7 @@ impl Default for RecorderState {
             last_action_time: None,
             actions: Vec::new(),
             pending_mouse_move: None,
+            buttons_down: [false; 5],
             last_mouse_position: None,
             last_mouse_move_time: None,
             listener_error: None,
@@ -463,6 +489,17 @@ fn record_event(state: &Arc<Mutex<RecorderState>>, event_interest: &AtomicBool, 
             return;
         };
 
+        // Preserve order when a sampled move is followed by a key, including
+        // the shortcut that stops recording.
+        if state.active
+            && state.mode == RecordingMouseMode::AllMoves
+            && matches!(
+                event.event_type,
+                EventType::KeyPress(_) | EventType::KeyRelease(_)
+            )
+        {
+            commit_pending_mouse_move(&mut state);
+        }
         match event.event_type {
             EventType::KeyPress(key) => {
                 if state.active
@@ -519,6 +556,7 @@ fn record_event(state: &Arc<Mutex<RecorderState>>, event_interest: &AtomicBool, 
                     && let Some(button) = button
                 {
                     commit_pending_mouse_move(&mut state);
+                    state.buttons_down[button as usize] = true;
                     commit_action(
                         &mut state,
                         event.time,
@@ -535,6 +573,8 @@ fn record_event(state: &Arc<Mutex<RecorderState>>, event_interest: &AtomicBool, 
                 if state.active
                     && let Some(button) = rdev_button_to_macro_button(button)
                 {
+                    commit_pending_mouse_move(&mut state);
+                    state.buttons_down[button as usize] = false;
                     commit_action(
                         &mut state,
                         event.time,
@@ -574,26 +614,18 @@ fn record_event(state: &Arc<Mutex<RecorderState>>, event_interest: &AtomicBool, 
                 };
 
                 if state.active {
-                    match state.mode {
-                        RecordingMouseMode::MovesBeforeClicks => {
-                            state.pending_mouse_move = Some(PendingMouseMove {
-                                time: event.time,
-                                x,
-                                y,
-                            });
-                        }
-                        RecordingMouseMode::AllMoves => {
-                            if should_commit_sampled_mouse_move(&state, event.time, x, y) {
-                                state.pending_mouse_move = None;
-                                commit_mouse_move(&mut state, event.time, x, y);
-                            } else {
-                                state.pending_mouse_move = Some(PendingMouseMove {
-                                    time: event.time,
-                                    x,
-                                    y,
-                                });
-                            }
-                        }
+                    if state.buttons_down.contains(&true)
+                        || (state.mode == RecordingMouseMode::AllMoves
+                            && should_commit_sampled_mouse_move(&state, event.time, x, y))
+                    {
+                        state.pending_mouse_move = None;
+                        commit_mouse_move(&mut state, event.time, x, y);
+                    } else {
+                        state.pending_mouse_move = Some(PendingMouseMove {
+                            time: event.time,
+                            x,
+                            y,
+                        });
                     }
                 }
 
@@ -601,6 +633,7 @@ fn record_event(state: &Arc<Mutex<RecorderState>>, event_interest: &AtomicBool, 
             }
             EventType::Wheel { delta_x, delta_y } => {
                 if state.active {
+                    commit_pending_mouse_move(&mut state);
                     if delta_y != 0 {
                         commit_action(
                             &mut state,
@@ -609,7 +642,7 @@ fn record_event(state: &Arc<Mutex<RecorderState>>, event_interest: &AtomicBool, 
                                 axis: ScrollAxis::Vertical,
                                 // rdev reports positive vertical wheel movement as up;
                                 // enigo uses positive values for down.
-                                amount: saturating_i64_to_i32(-delta_y),
+                                amount: saturating_i64_to_i32(delta_y.saturating_neg()),
                             },
                         );
                     }
@@ -860,6 +893,176 @@ fn rdev_key_to_macro_key(key: Key) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Default)]
+    struct MockEmitter {
+        elapsed: std::rc::Rc<std::cell::Cell<Duration>>,
+        emitted: Vec<Duration>,
+    }
+
+    impl EmitterBackend for MockEmitter {
+        fn validate_key(&self, key: &str) -> Result<()> {
+            crate::input::parse_key(key).map(|_| ())
+        }
+        fn key_action(&mut self, _: &str, _: ActionMode) -> Result<()> {
+            self.emitted.push(self.elapsed.get());
+            self.elapsed
+                .set(self.elapsed.get() + Duration::from_millis(1));
+            Ok(())
+        }
+        fn type_text(&mut self, _: &str) -> Result<()> {
+            unreachable!()
+        }
+        fn mouse_click(&mut self, _: MouseButton, _: ActionMode) -> Result<()> {
+            unreachable!()
+        }
+        fn mouse_move(&mut self, _: i32, _: i32, _: CoordinateMode) -> Result<()> {
+            unreachable!()
+        }
+        fn scroll(&mut self, _: ScrollAxis, _: i32) -> Result<()> {
+            unreachable!()
+        }
+    }
+
+    fn key_action(key: &str) -> RecordedAction {
+        RecordedAction {
+            delay_ms: 5,
+            kind: RecordedActionKind::Key {
+                key: key.into(),
+                mode: ActionMode::Click,
+            },
+        }
+    }
+
+    #[test]
+    fn deadlines_include_initial_pause_without_emission_or_rounding_drift() {
+        let recorded = RecordedMacro::new(vec![key_action("A"); 1000]);
+        for (speed, total_ms) in [(0.5, 10000), (1.0, 5000), (2.0, 2500), (f64::NAN, 5000)] {
+            let mut emitter = MockEmitter::default();
+            let clock = emitter.elapsed.clone();
+            recorded
+                .play_scheduled(&mut emitter, speed, |deadline| {
+                    clock.set(clock.get().max(deadline));
+                })
+                .unwrap();
+            assert_eq!(emitter.emitted[0], Duration::from_micros(total_ms));
+            assert_eq!(emitter.emitted[999], Duration::from_millis(total_ms));
+        }
+    }
+
+    #[test]
+    fn invalid_key_prevents_partial_playback() {
+        let mut emitter = MockEmitter::default();
+        let recording = RecordedMacro::new(vec![key_action("Ctrl"), key_action("not-a-key")]);
+        assert!(recording.playback(&mut emitter).is_err());
+        assert!(emitter.emitted.is_empty());
+    }
+
+    #[test]
+    fn platform_specific_recorded_keys_are_checked() {
+        for key in [
+            Key::Insert,
+            Key::PrintScreen,
+            Key::Pause,
+            Key::NumLock,
+            Key::ScrollLock,
+        ] {
+            let name = rdev_key_to_macro_key(key).unwrap();
+            assert_eq!(
+                crate::input::parse_key(name).is_ok(),
+                !cfg!(target_os = "macos"),
+                "{name}"
+            );
+        }
+    }
+
+    fn capture(mode: RecordingMouseMode, events: &[EventType]) -> Vec<RecordedActionKind> {
+        let recorder = RdevRecorder::new();
+        {
+            let mut state = recorder.state.lock().unwrap();
+            state.active = true;
+            state.mode = mode;
+        }
+        recorder.event_interest.store(true, Ordering::Release);
+        for (i, event_type) in events.iter().enumerate() {
+            record_event(
+                &recorder.state,
+                &recorder.event_interest,
+                Event {
+                    time: SystemTime::UNIX_EPOCH + Duration::from_millis(i as u64),
+                    name: None,
+                    event_type: *event_type,
+                },
+            );
+        }
+        recorder
+            .stop_recording()
+            .unwrap()
+            .actions
+            .into_iter()
+            .map(|a| a.kind)
+            .collect()
+    }
+
+    #[test]
+    fn drag_paths_and_wheel_targets_survive_both_sampling_modes() {
+        use EventType::*;
+        let move_to = |x: f64| MouseMove { x, y: 0.0 };
+        for mode in [
+            RecordingMouseMode::MovesBeforeClicks,
+            RecordingMouseMode::AllMoves,
+        ] {
+            let actions = capture(
+                mode,
+                &[
+                    move_to(1.),
+                    ButtonPress(Button::Left),
+                    move_to(2.),
+                    move_to(3.),
+                    ButtonRelease(Button::Left),
+                    move_to(4.),
+                    Wheel {
+                        delta_x: 0,
+                        delta_y: 1,
+                    },
+                ],
+            );
+            use RecordedActionKind as A;
+            assert!(matches!(
+                actions.as_slice(),
+                [
+                    A::MouseMove { x: 1, .. },
+                    A::MouseButton {
+                        mode: ActionMode::Press,
+                        ..
+                    },
+                    A::MouseMove { x: 2, .. },
+                    A::MouseMove { x: 3, .. },
+                    A::MouseButton {
+                        mode: ActionMode::Release,
+                        ..
+                    },
+                    A::MouseMove { x: 4, .. },
+                    A::Scroll { amount: -1, .. }
+                ]
+            ));
+        }
+    }
+
+    #[test]
+    fn stop_flushes_final_sampled_move() {
+        let actions = capture(
+            RecordingMouseMode::AllMoves,
+            &[
+                EventType::MouseMove { x: 2., y: 3. },
+                EventType::MouseMove { x: 3., y: 4. },
+            ],
+        );
+        assert!(matches!(
+            actions.last(),
+            Some(RecordedActionKind::MouseMove { x: 3, y: 4, .. })
+        ));
+    }
 
     #[test]
     fn trim_trailing_stop_click_removes_button_pair_and_moves() {

@@ -1,5 +1,4 @@
 use super::{Host, graph::*, values::*};
-use libmacrocenter::types::ActionMode;
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::{
@@ -103,6 +102,7 @@ impl Execution {
         self.dirty |= !graphs[0].variables.is_empty();
         self.stack.push(Step::Visit(binding.node));
         let mut budget = 128;
+        let mut recorded_deadline = None;
         while let Some(step) = self.stack.pop() {
             if budget == 0 {
                 self.report(host, false);
@@ -114,10 +114,7 @@ impl Execution {
             }
             budget -= 1;
             let graph = &graphs[self.frames.last().unwrap().graph];
-            let eval = Eval {
-                graph,
-                frames: &self.frames,
-            };
+            let eval = Eval::new(graph, &self.frames);
             let index = match step {
                 Step::Return(caller) => {
                     let mut results = serde_json::Map::new();
@@ -163,11 +160,7 @@ impl Execution {
                         "macro",
                     );
                     if matches!(n.op, Op::While)
-                        && !(Eval {
-                            graph,
-                            frames: &self.frames,
-                        })
-                        .condition(n, 0)?
+                        && !Eval::new(graph, &self.frames).condition(n, 0)?
                     {
                         self.route(n, "done");
                         continue;
@@ -185,6 +178,13 @@ impl Execution {
             };
             let node = &graph.nodes[index];
             let data = &node.data;
+            // A hand-authored delay always waits its full duration. Only contiguous
+            // recorded nodes share a clock, starting before the first emission.
+            if node.recorded_timing {
+                recorded_deadline.get_or_insert_with(Instant::now);
+            } else {
+                recorded_deadline = None;
+            }
             match node.op {
                 Op::Pass | Op::Compare | Op::Get => {}
                 Op::Text => {
@@ -197,20 +197,7 @@ impl Execution {
                 }
                 Op::Key(mode) => {
                     let key = eval.string(node, "key", "")?;
-                    let mut input = host.input.borrow_mut();
-                    input
-                        .device
-                        .key_action(&key, mode)
-                        .map_err(|e| e.to_string())?;
-                    match mode {
-                        ActionMode::Press => {
-                            input.keys.insert(key.into_owned(), binding.node);
-                        }
-                        ActionMode::Release => {
-                            input.keys.remove(key.as_ref());
-                        }
-                        _ => {}
-                    }
+                    host.input.borrow_mut().key(&key, mode, binding.node)?;
                 }
                 Op::Mouse(mode, default) => {
                     let button = if !node.inputs.contains_key("button") {
@@ -219,20 +206,12 @@ impl Execution {
                         eval.string(node, "button", "left")?.parse()
                     }
                     .map_err(|e: libmacrocenter::error::MacroCenterError| e.to_string())?;
-                    let mut input = host.input.borrow_mut();
-                    input
-                        .device
-                        .mouse_click(button, mode)
-                        .map_err(|e| e.to_string())?;
-                    match mode {
-                        ActionMode::Press => {
-                            input.buttons[button as usize] = Some((button, binding.node));
-                        }
-                        ActionMode::Release => {
-                            input.buttons[button as usize] = None;
-                        }
-                        _ => {}
-                    }
+                    host.input.borrow_mut().act(
+                        super::Control::Button(button),
+                        "",
+                        mode,
+                        binding.node,
+                    )?;
                 }
                 Op::Move(mode) => {
                     let x = eval.numeric(node, "x", 0.)? as i32;
@@ -254,7 +233,15 @@ impl Execution {
                 Op::Delay => {
                     let delay = (eval.numeric(node, "delay", 1000.)? as u64).min(2147483647);
                     self.report(host, delay >= 33);
-                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                    let duration = Duration::from_millis(delay);
+                    if let Some(deadline) = &mut recorded_deadline {
+                        *deadline += duration;
+                        if *deadline > Instant::now() {
+                            sleep_until(*deadline).await;
+                        }
+                    } else {
+                        tokio::time::sleep(duration).await;
+                    }
                 }
                 Op::Shell => {
                     let command = eval.string(node, "command", "")?.into_owned();
@@ -273,11 +260,14 @@ impl Execution {
                         env,
                         cwd,
                         data["runInBackground"].as_bool().unwrap_or(false),
+                        data["outputLimitBytes"].as_u64(),
                     )
                     .await;
                     let value = match result {
                         Ok(v) => serde_json::to_value(v).map_err(|e| e.to_string())?,
-                        Err(error) => json!({"stdout":"","stderr":error,"exitCode":1}),
+                        Err(error) => {
+                            json!({"stdout":"","stderr":error,"exitCode":1,"truncated":false})
+                        }
                     };
                     self.frames.last_mut().unwrap().results.insert(index, value);
                 }

@@ -1,11 +1,17 @@
 use enigo::Direction;
-use enigo::{Axis, Button, Coordinate, Enigo, Key, Keyboard, Mouse, Settings};
+pub use enigo::Key;
+use enigo::{Axis, Button, Coordinate, Enigo, Keyboard, Mouse, Settings};
 
 use crate::error::{MacroCenterError, Result};
 use crate::types::{ActionMode, CoordinateMode, MouseButton, ScrollAxis};
 
 /// Backend abstraction for emitting keyboard and mouse actions.
 pub trait EmitterBackend {
+    /// Check a recorded key before playback. Custom backends can accept their own names.
+    fn validate_key(&self, _key: &str) -> Result<()> {
+        Ok(())
+    }
+
     fn type_text(&mut self, text: &str) -> Result<()>;
     fn key_action(&mut self, key: &str, mode: ActionMode) -> Result<()>;
     fn mouse_click(&mut self, button: MouseButton, mode: ActionMode) -> Result<()>;
@@ -58,6 +64,10 @@ impl EnigoEmitter {
 }
 
 impl EmitterBackend for EnigoEmitter {
+    fn validate_key(&self, key: &str) -> Result<()> {
+        parse_key(key).map(|_| ())
+    }
+
     fn type_text(&mut self, text: &str) -> Result<()> {
         self.enigo
             .text(text)
@@ -107,7 +117,11 @@ impl EmitterBackend for EnigoEmitter {
 
 /// Parse a human-readable key string into an enigo `Key`.
 pub fn parse_key(key: &str) -> Result<Key> {
-    match key.to_lowercase().as_str() {
+    let mut chars = key.chars();
+    if let (Some(c), None) = (chars.next(), chars.next()) {
+        return Ok(Key::Unicode(c));
+    }
+    match key.to_ascii_lowercase().as_str() {
         "enter" | "return" => Ok(Key::Return),
         "tab" => Ok(Key::Tab),
         "space" => Ok(Key::Space),
@@ -155,7 +169,10 @@ pub fn parse_key(key: &str) -> Result<Key> {
         "f18" => Ok(Key::F18),
         "f19" => Ok(Key::F19),
         "f20" => Ok(Key::F20),
-        s if s.len() == 1 => Ok(Key::Unicode(s.chars().next().unwrap())),
+        #[cfg(target_os = "windows")]
+        "scrolllock" => Ok(Key::Scroll),
+        #[cfg(all(unix, not(target_os = "macos")))]
+        "scrolllock" => Ok(Key::ScrollLock),
         _ => Err(MacroCenterError::ParseError(format!(
             "Unknown key: '{key}'"
         ))),
@@ -223,7 +240,9 @@ mod tests {
     #[test]
     fn parse_unicode_char() {
         assert!(matches!(parse_key("a").unwrap(), Key::Unicode('a')));
-        assert!(matches!(parse_key("Z").unwrap(), Key::Unicode('z'))); // lowercase
+        assert!(matches!(parse_key("Z").unwrap(), Key::Unicode('Z')));
+        assert_eq!(parse_key("é").unwrap(), Key::Unicode('é'));
+        assert_eq!(parse_key("🦀").unwrap(), Key::Unicode('🦀'));
         assert!(matches!(parse_key("1").unwrap(), Key::Unicode('1')));
     }
 

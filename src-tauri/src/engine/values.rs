@@ -1,7 +1,7 @@
 use super::graph::*;
 use rapidhash::RapidHashMap as Map;
 use serde_json::Value;
-use std::borrow::Cow;
+use std::{borrow::Cow, cell::RefCell};
 
 pub type Values = Map<String, Value>;
 
@@ -173,9 +173,19 @@ pub fn update(current: &Value, op: &str, input: &Value) -> Value {
 pub struct Eval<'a> {
     pub graph: &'a Graph,
     pub frames: &'a [Frame],
+    comparisons: RefCell<Map<usize, bool>>,
 }
 
 impl<'a> Eval<'a> {
+    // Each execution step borrows an immutable view of the current variables.
+    pub fn new(graph: &'a Graph, frames: &'a [Frame]) -> Self {
+        Self {
+            graph,
+            frames,
+            comparisons: RefCell::default(),
+        }
+    }
+
     pub fn variable(&self, name: &str) -> &'a Value {
         self.frames
             .iter()
@@ -189,11 +199,15 @@ impl<'a> Eval<'a> {
         let value = match node.op {
             Op::Get | Op::Set | Op::Update => self.variable(field(&node.data, "variableName", "")),
             Op::Compare => {
-                // Only comparison nodes recurse through value ports. Reject cyclic expressions.
+                if let Some(&value) = self.comparisons.borrow().get(&source.node) {
+                    return Ok(Cow::Owned(value.into()));
+                }
                 if depth >= self.graph.nodes.len() || depth >= 256 {
                     return Err("Cyclic or excessively nested comparison".into());
                 }
-                return Ok(Cow::Owned(self.condition(node, depth + 1)?.into()));
+                let result = self.condition(node, depth + 1)?;
+                self.comparisons.borrow_mut().insert(source.node, result);
+                return Ok(Cow::Owned(result.into()));
             }
             Op::Shell | Op::Sub(_) => self
                 .frames

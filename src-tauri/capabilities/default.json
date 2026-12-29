@@ -8,6 +8,7 @@
     "opener:allow-default-urls",
     "dialog:allow-save",
     "dialog:allow-open",
+    "dialog:allow-message",
     "fs:allow-app-write",
     "fs:allow-app-read",
     "notification:allow-show"

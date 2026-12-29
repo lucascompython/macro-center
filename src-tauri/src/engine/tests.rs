@@ -330,3 +330,123 @@ fn emergency_aliases_are_the_same_native_shortcut() {
         "Shift+Control+F12".parse::<Shortcut>().unwrap().id()
     );
 }
+
+#[test]
+fn shared_holds_survive_other_owners_releasing_and_cancelling() {
+    use ActionMode::*;
+    let device = Device::default();
+    let mut input = Input::new(device.clone());
+    let button = Control::Button(MouseButton::Left);
+    for id in [1, 1, 2] {
+        input
+            .key(if id == 1 { "Ctrl" } else { "Control" }, Press, id)
+            .unwrap();
+        input.act(button, "", Press, id).unwrap();
+    }
+    input.key("CTRL", Release, 3).unwrap();
+    input.key("Control", Click, 3).unwrap();
+    input.act(button, "", Release, 3).unwrap();
+    input.release(Some(2));
+    assert_eq!(*device.0.borrow(), ["Ctrl:press", "left:press"]);
+    input.key("Control", Release, 1).unwrap();
+    input.act(button, "", Release, 1).unwrap();
+    input.key("Shift", Release, 3).unwrap();
+    input.release(None);
+    assert_eq!(
+        *device.0.borrow(),
+        [
+            "Ctrl:press",
+            "left:press",
+            "Ctrl:release",
+            "left:release",
+            "Shift:release"
+        ]
+    );
+}
+
+#[test]
+fn releasing_one_hold_preserves_the_other_until_cleanup() {
+    let device = Device::default();
+    let mut input = Input::new(device.clone());
+    input.key("Meta", ActionMode::Press, 1).unwrap();
+    input.key("Cmd", ActionMode::Press, 2).unwrap();
+    input.key("Win", ActionMode::Release, 2).unwrap();
+    assert_eq!(*device.0.borrow(), ["Meta:press"]);
+    input.release(Some(1));
+    assert_eq!(*device.0.borrow(), ["Meta:press", "Meta:release"]);
+}
+
+#[test]
+fn compilation_checks_constant_keys_and_rejects_value_cycles() {
+    let invalid = project(
+        json!([{"id":"a","type":"keyNode","data":{"key":"invalid"}}]),
+        json!([]),
+    );
+    let cyclic = project(
+        json!([{"id":"a","type":"compareNode"},{"id":"b","type":"compareNode"}]),
+        json!([{"source":"a","target":"b","targetHandle":"value:left"},
+               {"source":"b","target":"a","targetHandle":"value:right"}]),
+    );
+    for (p, message) in [(invalid, "invalid"), (cyclic, "Cyclic")] {
+        let project: Project = serde_json::from_value(p).unwrap();
+        assert!(project.compile().err().unwrap().contains(message));
+    }
+}
+
+#[tokio::test]
+async fn shared_comparisons_are_reused_only_within_one_evaluation() {
+    let mut nodes = vec![
+        json!({"id":"a","type":"typeNode"}),
+        json!({"id":"set","type":"setVariableNode","data":{"variableName":"x","value":true}}),
+        json!({"id":"after","type":"typeNode"}),
+        json!({"id":"x","type":"getVariableNode","data":{"variableName":"x"}}),
+    ];
+    let mut edges = vec![
+        json!({"source":"a","target":"set"}),
+        json!({"source":"set","target":"after"}),
+    ];
+    let mut previous = "x".to_owned();
+    for i in 0..32 {
+        let id = format!("cmp{i}");
+        nodes.push(json!({"id":id,"type":"compareNode","data":{"conditionExpression":{"operator":"truthy"}}}));
+        for handle in ["value:left", "value:right"] {
+            edges.push(json!({"source":previous,"target":id,"targetHandle":handle}));
+        }
+        previous = id;
+    }
+    for target in ["a", "after"] {
+        edges.push(json!({"source":previous,"target":target,"targetHandle":"value:text"}));
+    }
+    assert_eq!(
+        once(project(nodes.into(), edges.into())).await,
+        ["false", "true"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_recorded_delays_catch_up_after_late_wakeup() {
+    for recorded in [true, false] {
+        let (h, d) = host(project(
+            json!([
+                {"id":"a","type":"delayNode","data":{"recordedTiming":recorded,"delay":100}},
+                {"id":"b","type":"typeNode","data":{"recordedTiming":recorded,"text":"first"}},
+                {"id":"c","type":"delayNode","data":{"recordedTiming":recorded,"delay":100}},
+                {"id":"d","type":"typeNode","data":{"text":"last"}}
+            ]),
+            json!([{"source":"a","target":"b"},{"source":"b","target":"c"},{"source":"c","target":"d"}]),
+        ));
+        let (tx, rx) = mpsc::unbounded_channel();
+        tx.send(true).unwrap();
+        tokio::join!(h.clone().drive(vec![rx]), async {
+            tokio::task::yield_now().await;
+            tokio::time::advance(Duration::from_millis(150)).await;
+            tick(1).await;
+            assert_eq!(*d.0.borrow(), ["first"]);
+            tick(60).await;
+            assert_eq!(d.0.borrow().len(), if recorded { 2 } else { 1 });
+            tick(60).await;
+            assert_eq!(*d.0.borrow(), ["first", "last"]);
+            h.stop.request();
+        });
+    }
+}

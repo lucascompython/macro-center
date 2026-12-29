@@ -51,7 +51,9 @@ fn start_macro_recording(
 
 #[tauri::command]
 fn stop_macro_recording(state: tauri::State<RecorderState>) -> Result<RecordedMacro, String> {
-    stop_recording_for_editor(&state)
+    let mut recorded = state.recorder.stop_recording().map_err(|e| e.to_string())?;
+    recorded.trim_trailing_mouse_click();
+    Ok(recorded)
 }
 
 #[tauri::command]
@@ -82,9 +84,8 @@ fn is_mouse_position_monitoring(state: tauri::State<RecorderState>) -> bool {
     state.recorder.is_mouse_listening()
 }
 
-fn stop_recording_for_editor(state: &RecorderState) -> Result<RecordedMacro, String> {
+fn stop_recording_by_shortcut(state: &RecorderState) -> Result<RecordedMacro, String> {
     let mut recorded = state.recorder.stop_recording().map_err(|e| e.to_string())?;
-    recorded.trim_trailing_mouse_click();
     recorded.trim_trailing_recording_shortcut();
     Ok(recorded)
 }
@@ -92,7 +93,7 @@ fn stop_recording_for_editor(state: &RecorderState) -> Result<RecordedMacro, Str
 fn toggle_global_recording(app: &AppHandle, mode: RecordingMouseMode) {
     let state = app.state::<RecorderState>();
     if state.recorder.is_recording() {
-        let payload = match stop_recording_for_editor(&state) {
+        let payload = match stop_recording_by_shortcut(&state) {
             Ok(recorded) => MacroRecordingStoppedPayload {
                 macro_data: Some(recorded),
                 error: None,
@@ -210,7 +211,7 @@ pub fn run() {
                     .builder()
                     .title("Macro Center")
                     .body(format!(
-                        "{source} is running. Use the system tray to open the editor or quit."
+                        "{source} loaded. Use the system tray to open the editor or quit."
                     ))
                     .show()
                     .unwrap();

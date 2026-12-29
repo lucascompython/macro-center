@@ -414,6 +414,7 @@
   const { screenToFlowPosition, setViewport, getNode } = useSvelteFlow();
 
   let runner: MacroRunner | undefined;
+  let importedProject = false;
   let isRunning = $state(false);
   let executionError = $state("");
   let isRecording = $state(false);
@@ -424,6 +425,7 @@
   let exportError = $state("");
   let pendingRecordedMacro = $state<RecordedMacro | undefined>();
   let recordedShortcut = $state("");
+  let simplifyTiming = $state(false);
   let recordingShortcut = $state(false);
 
   function startExecution() {
@@ -440,7 +442,7 @@
         isRunning = false;
       },
     );
-    runner.start(currentProjectData());
+    runner.start(currentProjectData(), importedProject);
     isRunning = true;
   }
 
@@ -494,6 +496,7 @@
         return;
       }
 
+      simplifyTiming = false;
       pendingRecordedMacro = recorded;
       recordedShortcut = "";
       recordingShortcut = true;
@@ -537,6 +540,7 @@
       pendingRecordedMacro,
       shortcutReady(shortcut) ? shortcut : "",
       screenToFlowPosition({ x: 320, y: 120 }),
+      simplifyTiming,
     );
 
     const selectedRecordedNodes = new Array<Node>(graph.nodes.length);
@@ -1388,6 +1392,7 @@
         return;
       }
 
+      simplifyTiming = false;
       pendingRecordedMacro = recorded;
       recordedShortcut = "";
       recordingShortcut = true;
@@ -1431,12 +1436,14 @@
     return {
       nodes,
       edges,
-      variables,
+      variables: $state.snapshot(variables),
       submacros: syncedSubmacros,
     };
   }
 
   function applyProjectData(flowData: MacroProjectData) {
+    importedProject = true;
+    if (isRunning) stopExecution();
     nodes = flowData.nodes;
     edges = flowData.edges;
     variables = flowData.variables ?? [];
@@ -1450,7 +1457,6 @@
 
     lastHistorySnapshot = currentEditorSnapshot();
     lastHistorySignature = JSON.stringify(lastHistorySnapshot);
-    if (isRunning) startExecution();
   }
 
   async function saveMacro() {
@@ -1491,7 +1497,9 @@
         const flowData = JSON.parse(content);
 
         if (flowData.nodes && flowData.edges) {
+          const restart = isRunning;
           applyProjectData(flowData);
+          if (restart) startExecution();
           console.log("Macro loaded from:", filePath);
         }
       }
@@ -2117,6 +2125,10 @@
       >
         <h2 id="recording-dialog-title">Set Keybind</h2>
         <div class="recording-summary">{pendingRecordedMacro.actions.length} actions recorded</div>
+        <label class="recording-summary">
+          <input type="checkbox" bind:checked={simplifyTiming} />
+          Skip the initial pause and gaps under 5 ms
+        </label>
         <button
           class="shortcut-capture"
           class:recording={recordingShortcut}

@@ -122,6 +122,7 @@ pub struct Route {
 
 pub struct Node {
     pub op: Op,
+    pub recorded_timing: bool,
     pub data: Value,
     pub inputs: Map<String, Input>,
     pub routes: Map<String, Route>,
@@ -172,6 +173,43 @@ where
     T::Err: std::fmt::Display,
 {
     value.parse().map_err(|e: T::Err| e.to_string())
+}
+
+// Comparisons are the only recursively evaluated value sources. A trigger
+// cycle or a read of a stored variable does not imply a value cycle.
+fn validate_inputs(nodes: &[Node]) -> Result<(), String> {
+    let mut visiting = vec![false; nodes.len()];
+    let mut done = vec![false; nodes.len()];
+    let mut stack = Vec::new();
+    for (index, node) in nodes.iter().enumerate() {
+        if matches!(node.op, Op::Key(_)) && !node.inputs.contains_key("key") {
+            libmacrocenter::input::parse_key(field(&node.data, "key", ""))
+                .map_err(|e| format!("Key node {}: {e}", index + 1))?;
+        }
+        if !matches!(node.op, Op::Compare) || done[index] {
+            continue;
+        }
+        stack.push((index, false));
+        while let Some((id, exit)) = stack.pop() {
+            if exit {
+                visiting[id] = false;
+                done[id] = true;
+            } else if visiting[id] {
+                return Err("Cyclic comparison dependency".into());
+            } else if !done[id] {
+                visiting[id] = true;
+                stack.push((id, true));
+                for name in ["left", "right"] {
+                    if let Some(Input::Edge(source)) = nodes[id].inputs.get(name)
+                        && matches!(nodes[source.node].op, Op::Compare)
+                    {
+                        stack.push((source.node, false));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 impl Project {
@@ -257,6 +295,7 @@ impl Project {
                 };
                 nodes.push(Node {
                     op,
+                    recorded_timing: data["recordedTiming"] == true,
                     data,
                     inputs: Map::default(),
                     routes: Map::default(),
@@ -307,6 +346,7 @@ impl Project {
                     );
                 }
             }
+            validate_inputs(&nodes)?;
             for exit in def.boundary_outputs {
                 let n = lookup(field(&exit, "sourceNodeId", ""))?;
                 nodes[n]

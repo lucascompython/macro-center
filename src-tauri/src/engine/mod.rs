@@ -4,7 +4,7 @@ mod values;
 
 use graph::{Program, Project};
 use libmacrocenter::{
-    input::{EmitterBackend, InputSimulator},
+    input::{EmitterBackend, InputSimulator, Key, parse_key},
     types::{ActionMode, MouseButton},
 };
 use rapidhash::RapidHashMap;
@@ -28,35 +28,103 @@ use values::{Persistent, Values};
 
 const EMERGENCY: &str = "Ctrl+Shift+F12";
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Control {
+    Key(Key),
+    Button(MouseButton),
+}
+
+struct Held {
+    name: String,
+    owners: Vec<usize>,
+}
+
 struct Input {
     device: Box<dyn EmitterBackend>,
-    keys: RapidHashMap<String, usize>,
-    buttons: [Option<(MouseButton, usize)>; 5],
+    held: RapidHashMap<Control, Held>,
+}
+
+impl Control {
+    fn emit(
+        self,
+        device: &mut dyn EmitterBackend,
+        name: &str,
+        mode: ActionMode,
+    ) -> Result<(), String> {
+        match self {
+            Self::Key(_) => device.key_action(name, mode),
+            Self::Button(button) => device.mouse_click(button, mode),
+        }
+        .map_err(|e| e.to_string())
+    }
 }
 
 impl Input {
     fn new(device: impl EmitterBackend + 'static) -> Self {
         Self {
             device: Box::new(device),
-            keys: RapidHashMap::default(),
-            buttons: [None; 5],
+            held: RapidHashMap::default(),
         }
     }
-    fn release(&mut self, owner: Option<usize>) {
-        self.keys.retain(|key, id| {
-            if owner.is_some_and(|o| o != *id) {
-                return true;
+
+    fn key(&mut self, name: &str, mode: ActionMode, owner: usize) -> Result<(), String> {
+        let key = parse_key(name).map_err(|e| e.to_string())?;
+        self.act(Control::Key(key), name, mode, owner)
+    }
+
+    fn act(
+        &mut self,
+        control: Control,
+        name: &str,
+        mode: ActionMode,
+        owner: usize,
+    ) -> Result<(), String> {
+        if let Some(held) = self.held.get_mut(&control) {
+            match mode {
+                ActionMode::Press => {
+                    if !held.owners.contains(&owner) {
+                        held.owners.push(owner);
+                    }
+                }
+                ActionMode::Release => {
+                    if held.owners.as_slice() == [owner] {
+                        control.emit(&mut *self.device, &held.name, mode)?;
+                        self.held.remove(&control);
+                    } else {
+                        held.owners.retain(|&id| id != owner);
+                    }
+                }
+                // A click would send a key-up during an active hold.
+                ActionMode::Click => {}
             }
-            self.device.key_action(key, ActionMode::Release).is_err()
-        });
-        for slot in &mut self.buttons {
-            if let Some((button, id)) = *slot
-                && owner.is_none_or(|o| o == id)
-                && self.device.mouse_click(button, ActionMode::Release).is_ok()
-            {
-                *slot = None;
-            }
+            return Ok(());
         }
+        // Standalone releases are intentional in some macros.
+        control.emit(&mut *self.device, name, mode)?;
+        if mode == ActionMode::Press {
+            self.held.insert(
+                control,
+                Held {
+                    name: name.into(),
+                    owners: vec![owner],
+                },
+            );
+        }
+        Ok(())
+    }
+
+    fn release(&mut self, owner: Option<usize>) {
+        self.held.retain(|control, held| {
+            if let Some(owner) = owner {
+                held.owners.retain(|&id| id != owner);
+                if !held.owners.is_empty() {
+                    return true;
+                }
+            }
+            control
+                .emit(&mut *self.device, &held.name, ActionMode::Release)
+                .is_err()
+        });
     }
 }
 

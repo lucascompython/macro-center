@@ -33,6 +33,7 @@
     "@sveltejs/vite-plugin-svelte": "^7.4.0",
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2.13.1",
+    "@types/bun": "^1.5.0",
     "oxfmt": "^0.84.0",
     "oxlint": "^1.99.0",
     "svelte": "^5.63.0",

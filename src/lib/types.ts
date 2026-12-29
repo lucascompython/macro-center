@@ -70,6 +70,7 @@ export interface ShellCommandNodeData extends BaseNodeData {
   command: string;
   runInBackground: boolean;
   timeoutMs: number;
+  outputLimitBytes?: number;
   env: string;
   cwd: string;
 }

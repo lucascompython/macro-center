@@ -1,40 +1,30 @@
 use libmacrocenter::hotkey::HotkeyManager;
 use libmacrocenter::input::InputSimulator;
-#[allow(unused_imports)]
 use libmacrocenter::types::{ActionMode, CoordinateMode, MouseButton, ScrollAxis};
 use std::thread;
 use std::time::Duration;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Input Simulation
-    println!("=== Input Simulation ===");
-
-    let mut _sim = InputSimulator::new()?;
-
-    // Type some text
-    // println!("Typing 'Hello from libmacrocenter!'...");
-    // sim.type_text("Hello from libmacrocenter!")?;
-
-    // Press a key
-    // println!("Pressing Enter...");
-    // sim.key_action("enter", ActionMode::Click)?;
-
-    // Mouse actions
-    // println!("Moving mouse to (500, 500)...");
-    // sim.mouse_move(500, 500, CoordinateMode::Absolute)?;
-
-    // println!("Clicking left mouse button...");
-    // sim.mouse_click(MouseButton::Left, ActionMode::Click)?;
-
-    // println!("Scrolling down...");
-    // sim.scroll(ScrollAxis::Vertical, -3)?;
-
-    // NOTE: The above calls are commented out to avoid actually
-    // sending input when running the example. Uncomment them to
-    // see them in action!
-
-    // --- Hotkey Listening ---
-    // println!("\n=== Hotkey Listening ===");
+    match std::env::args().nth(1).as_deref() {
+        Some("--emit") => {
+            println!("Sending keyboard and mouse input in 3 seconds. Focus a safe test window.");
+            thread::sleep(Duration::from_secs(3));
+            let mut sim = InputSimulator::new()?;
+            sim.type_text("Hello from libmacrocenter!")?;
+            sim.key_action("enter", ActionMode::Click)?;
+            sim.mouse_move(500, 500, CoordinateMode::Absolute)?;
+            sim.mouse_click(MouseButton::Left, ActionMode::Click)?;
+            sim.scroll(ScrollAxis::Vertical, 3)?;
+            return Ok(());
+        }
+        Some("--listen") => {}
+        _ => {
+            println!(
+                "Use --listen for global hotkeys or --emit to send real keyboard and mouse input."
+            );
+            return Ok(());
+        }
+    }
 
     // NOTE: global-hotkey requires an event loop on the current thread.
     // on Linux (X11), this example should work. On macOS/Windows,

@@ -70,6 +70,26 @@
     />
   </div>
 
+  {#if !data.runInBackground}
+    <label class="input-container nodrag">
+      <span>Bytes per stream</span>
+      <input
+        type="number"
+        min="0"
+        max="16777216"
+        value={data.outputLimitBytes ?? 1048576}
+        onchange={(event) => {
+          const field = event.currentTarget;
+          if (!field.value || !field.validity.valid) {
+            field.value = String(data.outputLimitBytes ?? 1048576);
+            return;
+          }
+          patch({ outputLimitBytes: field.valueAsNumber });
+        }}
+      />
+    </label>
+  {/if}
+
   <label class="checkbox-row nodrag">
     <input
       type="checkbox"
@@ -83,6 +103,7 @@
     <span>Exit</span>
     <span>Stdout</span>
     <span>Stderr</span>
+    <span>Truncated</span>
   </div>
 </BaseNode>
 
@@ -95,26 +116,25 @@
   />
 {/each}
 
-<Handle
-  type="source"
-  position={Position.Bottom}
-  id={valueHandle("exitCode")}
-  style="left: 25%; border-color: #38d0ff; background: #102a36"
-/>
-<Handle
-  type="source"
-  position={Position.Bottom}
-  id={valueHandle("stdout")}
-  style="left: 50%; border-color: #38d0ff; background: #102a36"
-/>
-<Handle
-  type="source"
-  position={Position.Bottom}
-  id={valueHandle("stderr")}
-  style="left: 75%; border-color: #38d0ff; background: #102a36"
-/>
+{#each ["exitCode", "stdout", "stderr", "truncated"] as outputName, index}
+  <Handle
+    type="source"
+    position={Position.Bottom}
+    id={valueHandle(outputName)}
+    style="left: {12.5 + index * 25}%; border-color: #38d0ff; background: #102a36"
+  />
+{/each}
 
 <style>
+  .input-container input[type="number"] {
+    width: 7rem;
+    padding: 0.2rem 0.4rem;
+    border: 1px solid #555;
+    border-radius: 0.25rem;
+    background: #4c4d4f;
+    color: white;
+  }
+
   .checkbox-row {
     align-items: center;
     color: #e0e0e0;
@@ -134,7 +154,7 @@
     display: grid;
     font-size: 0.7rem;
     gap: 0.35rem;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     margin: 0.55rem 0.5rem 0;
     text-align: center;
   }

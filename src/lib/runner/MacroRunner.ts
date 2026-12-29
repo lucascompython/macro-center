@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { confirm } from "@tauri-apps/plugin-dialog";
 import type { MacroProjectData, MacroValue } from "$lib/types";
 
 type Values = Record<string, MacroValue>;
@@ -31,11 +32,29 @@ export class MacroRunner {
     private readonly onStop: () => void,
   ) {}
 
-  start(project: MacroProjectData) {
+  start(project: MacroProjectData, imported = false) {
+    // Arm exactly the imported graph that was checked, even if the editor
+    // changes while the native confirmation dialog is open.
+    const snapshot = imported ? structuredClone(project) : project;
     const generation = ++this.generation;
     this.pending = this.pending
       .then(async () => {
         if (generation !== this.generation) return;
+        if (imported) {
+          const hasShell = (graph: Pick<MacroProjectData, "nodes">) =>
+            graph.nodes.some((node) => node.type === "shellCommandNode");
+          if (hasShell(snapshot) || snapshot.submacros?.some(hasShell)) {
+            const accepted = await confirm(
+              "This imported project contains shell commands that can run programs and change files with your permissions. Only run it if you trust its source.",
+              { title: "Run imported commands?", kind: "warning", okLabel: "Run project" },
+            );
+            if (generation !== this.generation) return;
+            if (!accepted) {
+              this.onStop();
+              return;
+            }
+          }
+        }
         const updates = new Channel<Update>();
         updates.onmessage = (update) => {
           if ("persistent" in update) {
@@ -52,7 +71,7 @@ export class MacroRunner {
             else this.onStop();
           }
         };
-        await invoke("start_macros", { project, persistent: loadPersistent(), updates });
+        await invoke("start_macros", { project: snapshot, persistent: loadPersistent(), updates });
       })
       .catch((error) => {
         if (generation === this.generation) {

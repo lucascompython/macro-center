@@ -32,12 +32,12 @@ export interface RecordedGraph {
 const NODE_X_GAP = 380;
 const NODE_Y_GAP = 190;
 const NODES_PER_ROW = 5;
-const MIN_DELAY_MS = 5;
 
 export function recordedMacroToGraph(
   recorded: RecordedMacro,
   shortcut: string,
   origin: { x: number; y: number },
+  simplifyTiming = false,
 ): RecordedGraph {
   const nodes: Node[] = [];
   const edges: Edge[] = [];
@@ -57,7 +57,7 @@ export function recordedMacroToGraph(
         x: origin.x + column * NODE_X_GAP,
         y: origin.y + row * NODE_Y_GAP,
       },
-      data,
+      data: type === "keyBindNode" ? data : { ...data, recordedTiming: true },
     });
 
     if (previousNodeId) {
@@ -74,7 +74,7 @@ export function recordedMacroToGraph(
   });
 
   for (const [actionIndex, action] of recorded.actions.entries()) {
-    if (actionIndex > 0 && action.delayMs >= MIN_DELAY_MS) {
+    if (simplifyTiming ? actionIndex > 0 && action.delayMs >= 5 : action.delayMs > 0) {
       pushNode("delayNode", {
         title: "Delay",
         subline: "Recorded pause",
