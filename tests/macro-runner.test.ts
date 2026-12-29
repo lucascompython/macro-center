@@ -17,12 +17,15 @@ function project(nodes: MacroProjectData["nodes"] = []): MacroProjectData {
 function shellNode(command = "original") {
   return { id: "shell", type: "shellCommandNode", position: { x: 0, y: 0 }, data: { command } };
 }
-const confirm = mock(async () => false);
-mock.module("@tauri-apps/plugin-dialog", () => ({ confirm }));
+const confirm = mock(async () => true);
+const message = mock(async () => {});
+let blocked = false;
+mock.module("@tauri-apps/plugin-dialog", () => ({ confirm, message }));
 let rejectStart = false;
 mock.module("@tauri-apps/api/core", () => ({
   Channel: class {},
   invoke: async (name: string, args: StartArgs) => {
+    if (name === "project_compatibility") return { blocked, summary: "Desktop report" };
     calls.push({ name, args });
     if (rejectStart && name === "start_macros") throw new Error("Shortcut unavailable");
   },
@@ -56,6 +59,8 @@ afterEach(() => {
   if (previous) Object.defineProperty(globalThis, "localStorage", previous);
   else Reflect.deleteProperty(globalThis, "localStorage");
   confirm.mockClear();
+  message.mockClear();
+  blocked = false;
   calls.length = 0;
   saved.clear();
   rejectStart = false;
@@ -69,7 +74,7 @@ test("one start message sends the project and restores persistent values", async
   await runner.start(project);
   expect(calls.map((c) => c.name)).toEqual(["start_macros"]);
   const { updates, persistent, project: sent } = calls[0].args;
-  expect(sent).toBe(project);
+  expect(sent).toEqual(project);
   expect(persistent).toEqual({ counter: 12 });
   updates.onmessage({ snapshot: { counter: 13 } });
   updates.onmessage({ persistent: { counter: 13 } });
@@ -102,6 +107,7 @@ test("native registration failure disarms the editor and reports the error", asy
 
 test("declining imported shell commands prevents arming, including submacros", async () => {
   const { runner, stops } = setup();
+  confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(false);
   const nodes = [shellNode()];
   await runner.start(project(nodes), true);
   await runner.start(
@@ -140,7 +146,7 @@ test("only the approved import snapshot is armed", async () => {
   await started;
   expect(calls[0].args.project.nodes[0].data.command).toBe("original");
   await runner.start(project(), true);
-  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(confirm).toHaveBeenCalledTimes(3);
 });
 
 test("stopping while the import warning is open cancels activation", async () => {
@@ -154,4 +160,31 @@ test("stopping while the import warning is open cancels activation", async () =>
   resolve(true);
   await Promise.all([started, stopped]);
   expect(calls.map((c) => c.name)).toEqual(["stop_macros"]);
+});
+
+test("an incompatible desktop blocks manual and startup projects", async () => {
+  const { runner, stops } = setup();
+  blocked = true;
+  await runner.start(project());
+  await runner.start(project(), true, true);
+  expect(message).toHaveBeenCalledTimes(2);
+  expect(confirm).not.toHaveBeenCalled();
+  expect(calls).toHaveLength(0);
+  expect(stops).toHaveLength(2);
+});
+
+test("canceling the report leaves the project disarmed", async () => {
+  const { runner, stops } = setup();
+  confirm.mockResolvedValueOnce(false);
+  await runner.start(project());
+  expect(confirm).toHaveBeenCalledWith("Desktop report", expect.anything());
+  expect(stops).toHaveLength(1);
+  expect(calls).toHaveLength(0);
+});
+
+test("a compatible startup project still runs unattended", async () => {
+  const { runner } = setup();
+  await runner.start(project(), true, true);
+  expect(confirm).not.toHaveBeenCalled();
+  expect(calls.map((c) => c.name)).toEqual(["start_macros"]);
 });

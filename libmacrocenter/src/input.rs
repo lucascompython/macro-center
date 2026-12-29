@@ -30,8 +30,10 @@ pub type InputSimulator = EnigoEmitter;
 impl EnigoEmitter {
     /// Create a new input emitter with default settings.
     pub fn new() -> Result<Self> {
-        let enigo = Enigo::new(&Settings::default())
-            .map_err(|e| MacroCenterError::InputError(e.to_string()))?;
+        let enigo = Enigo::new(&Settings::default()).map_err(|e| match e {
+            enigo::NewConError::NoPermission => MacroCenterError::InputPermissionDenied,
+            _ => MacroCenterError::InputError(e.to_string()),
+        })?;
         Ok(Self { enigo })
     }
 

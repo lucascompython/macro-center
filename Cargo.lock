@@ -1967,6 +1967,7 @@ dependencies = [
  "global-hotkey 0.11.0",
  "rapidhash",
  "rdev",
+ "rustix",
  "serde",
  "serde_json",
  "thiserror 2.0.24",

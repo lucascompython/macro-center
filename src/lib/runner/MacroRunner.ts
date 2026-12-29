@@ -1,5 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { confirm } from "@tauri-apps/plugin-dialog";
+import { confirm, message } from "@tauri-apps/plugin-dialog";
 import type { MacroProjectData, MacroValue } from "$lib/types";
 
 type Values = Record<string, MacroValue>;
@@ -32,10 +32,10 @@ export class MacroRunner {
     private readonly onStop: () => void,
   ) {}
 
-  start(project: MacroProjectData, imported = false) {
+  start(project: MacroProjectData, imported = false, startup = false) {
     // Arm exactly the imported graph that was checked, even if the editor
     // changes while the native confirmation dialog is open.
-    const snapshot = imported ? structuredClone(project) : project;
+    const snapshot = structuredClone(project);
     const generation = ++this.generation;
     this.pending = this.pending
       .then(async () => {
@@ -53,6 +53,27 @@ export class MacroRunner {
               this.onStop();
               return;
             }
+          }
+        }
+        const report = await invoke<{ blocked: boolean; summary: string }>(
+          "project_compatibility",
+          { project: snapshot },
+        );
+        if (generation !== this.generation) return;
+        if (report.blocked) {
+          await message(report.summary, { title: "Cannot arm this project", kind: "error" });
+          if (generation === this.generation) this.onStop();
+          return;
+        }
+        if (!startup) {
+          const accepted = await confirm(report.summary, {
+            title: "Desktop compatibility",
+            okLabel: "Arm project",
+          });
+          if (generation !== this.generation) return;
+          if (!accepted) {
+            this.onStop();
+            return;
           }
         }
         const updates = new Channel<Update>();

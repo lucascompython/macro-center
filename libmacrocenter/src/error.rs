@@ -2,6 +2,9 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum MacroCenterError {
+    #[error("Permission denied for input simulation")]
+    InputPermissionDenied,
+
     #[error("Input simulation error: {0}")]
     InputError(String),
 

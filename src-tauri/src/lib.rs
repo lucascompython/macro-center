@@ -21,6 +21,8 @@ use tauri::tray::{
 use tauri::{Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
+struct RecordingWarnings(Vec<String>);
+
 struct RecorderState {
     recorder: RdevRecorder,
 }
@@ -177,20 +179,23 @@ pub fn run() {
                 macro_json: startup_macro_json,
             });
 
-            app.global_shortcut()
-                .on_shortcut("Ctrl+Shift+F1", |app, _shortcut, event| {
-                    if event.state == ShortcutState::Pressed {
-                        toggle_global_recording(app, RecordingMouseMode::MovesBeforeClicks);
-                    }
-                })
-                .map_err(|e| e.to_string())?;
-            app.global_shortcut()
-                .on_shortcut("Ctrl+Shift+F2", |app, _shortcut, event| {
-                    if event.state == ShortcutState::Pressed {
-                        toggle_global_recording(app, RecordingMouseMode::AllMoves);
-                    }
-                })
-                .map_err(|e| e.to_string())?;
+            let mut warnings = Vec::new();
+            for (key, mode) in [
+                ("Ctrl+Shift+F1", RecordingMouseMode::MovesBeforeClicks),
+                ("Ctrl+Shift+F2", RecordingMouseMode::AllMoves),
+            ] {
+                if let Err(error) = app
+                    .global_shortcut()
+                    .on_shortcut(key, move |app, _, event| {
+                        if event.state == ShortcutState::Pressed {
+                            toggle_global_recording(app, mode);
+                        }
+                    })
+                {
+                    warnings.push(format!("Recording shortcut {key} unavailable: {error}"));
+                }
+            }
+            app.manage(RecordingWarnings(warnings));
 
             use tauri_plugin_notification::NotificationExt;
             if startup_macro_active {
@@ -266,6 +271,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            engine::project_compatibility,
             engine::start_macros,
             engine::stop_macros,
             start_macro_recording,

@@ -4,6 +4,7 @@ mod values;
 
 use graph::{Program, Project};
 use libmacrocenter::{
+    capabilities::{Capability, DesktopCapabilities, desktop_capabilities},
     input::{EmitterBackend, InputSimulator, Key, parse_key},
     types::{ActionMode, MouseButton},
 };
@@ -236,12 +237,7 @@ pub async fn stop_macros(app: AppHandle, state: tauri::State<'_, Engine>) -> Res
     Ok(())
 }
 
-fn register(
-    app: &AppHandle,
-    name: &str,
-    keys: &mut Vec<Shortcut>,
-    callback: impl Fn(bool) + Send + Sync + 'static,
-) -> Result<(), String> {
+fn available_shortcut(app: &AppHandle, name: &str) -> Result<Shortcut, String> {
     let key = name
         .parse::<Shortcut>()
         .map_err(|e| format!("Invalid shortcut {name}: {e}"))?;
@@ -249,6 +245,77 @@ fn register(
     if manager.is_registered(key) {
         return Err(format!("Shortcut {name} is already in use"));
     }
+    Ok(key)
+}
+
+#[derive(Serialize)]
+pub struct CompatibilityReport {
+    blocked: bool,
+    summary: String,
+}
+
+fn describe(status: &Capability) -> String {
+    match status {
+        Capability::Available => "Backend ready".into(),
+        Capability::Unverified(reason) => format!("Unverified. {reason}"),
+        Capability::PermissionDenied(reason) => format!("Permission denied. {reason}"),
+        Capability::Unsupported(reason) => format!("Unsupported. {reason}"),
+        Capability::Unavailable(reason) => format!("Unavailable. {reason}"),
+    }
+}
+
+fn report(caps: DesktopCapabilities, warnings: &[String]) -> CompatibilityReport {
+    let blocked = caps.input.blocks_use() || caps.shortcuts.blocks_use();
+    let mut lines = vec![
+        caps.desktop.to_string(),
+        format!("Keyboard and pointer: {}", describe(&caps.input)),
+        format!(
+            "Global shortcuts and emergency stop ({EMERGENCY}): {}",
+            describe(&caps.shortcuts)
+        ),
+        format!("Recording (optional): {}", describe(&caps.recording)),
+    ];
+    lines.extend_from_slice(warnings);
+    CompatibilityReport {
+        blocked,
+        summary: lines.join("\n\n"),
+    }
+}
+
+#[tauri::command]
+pub async fn project_compatibility(
+    app: AppHandle,
+    project: Project,
+) -> Result<CompatibilityReport, String> {
+    let program = project.compile()?;
+    let mut caps = desktop_capabilities();
+    if !caps.shortcuts.blocks_use() {
+        let mut seen = std::collections::HashSet::new();
+        for name in
+            std::iter::once(EMERGENCY).chain(program.bindings.iter().map(|b| b.shortcut.as_str()))
+        {
+            match available_shortcut(&app, name) {
+                Ok(key) if seen.insert(key.id()) => continue,
+                Ok(_) => {
+                    caps.shortcuts =
+                        Capability::Unavailable(format!("Duplicate or reserved shortcut {name}."))
+                }
+                Err(error) => caps.shortcuts = Capability::Unavailable(error),
+            }
+            break;
+        }
+    }
+    Ok(report(caps, &app.state::<crate::RecordingWarnings>().0))
+}
+
+fn register(
+    app: &AppHandle,
+    name: &str,
+    keys: &mut Vec<Shortcut>,
+    callback: impl Fn(bool) + Send + Sync + 'static,
+) -> Result<(), String> {
+    let key = available_shortcut(app, name)?;
+    let manager = app.global_shortcut();
     let down = AtomicBool::new(false);
     manager
         .on_shortcut(key, move |_, _, event| {

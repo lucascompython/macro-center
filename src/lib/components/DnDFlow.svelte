@@ -428,7 +428,7 @@
   let simplifyTiming = $state(false);
   let recordingShortcut = $state(false);
 
-  function startExecution() {
+  function startExecution(startup = false) {
     executionError = "";
     variableSnapshot = {};
     runner ??= new MacroRunner(
@@ -442,7 +442,7 @@
         isRunning = false;
       },
     );
-    runner.start(currentProjectData(), importedProject);
+    runner.start(currentProjectData(), importedProject, startup);
     isRunning = true;
   }
 
@@ -1415,7 +1415,7 @@
         if (!flowData.nodes || !flowData.edges) return;
         applyProjectData(flowData);
         await tick();
-        startExecution();
+        startExecution(true);
       })
       .catch((error) => {
         console.error("Failed to load startup macro:", error);

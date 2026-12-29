@@ -450,3 +450,38 @@ async fn only_recorded_delays_catch_up_after_late_wakeup() {
         });
     }
 }
+
+#[test]
+fn compatibility_requires_playback_and_emergency_stop_but_not_recording() {
+    let check = |input, shortcuts| {
+        report(
+            DesktopCapabilities {
+                desktop: "Test desktop",
+                input,
+                shortcuts,
+                recording: Capability::PermissionDenied("Device access".into()),
+            },
+            &["Recording shortcut conflict".into()],
+        )
+    };
+    let optional = check(
+        Capability::Available,
+        Capability::Unverified("Pending".into()),
+    );
+    assert!(!optional.blocked);
+    assert!(optional.summary.contains("Device access"));
+    assert!(optional.summary.contains("Recording shortcut conflict"));
+    assert!(
+        check(
+            Capability::PermissionDenied("Accessibility".into()),
+            Capability::Available
+        )
+        .blocked
+    );
+    let blocked = check(
+        Capability::Available,
+        Capability::Unsupported("X11 only".into()),
+    );
+    assert!(blocked.blocked);
+    assert!(blocked.summary.contains(EMERGENCY));
+}
