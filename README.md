@@ -10,6 +10,10 @@ A Crossplatform Visual Programming/Scripting App for keyboard and mouse macros
 - Data nodes for storing and manipulating variables and control flow
 - Record and playback functionality for easy macro creation
 
+## Download
+
+You can download the latest release from the [releases page](https://github.com/lucascompython/macro-center/releases).
+
 ## Running macros
 
 Click **Run** to register the project’s shortcuts. Use **Stop** or **Ctrl+Shift+F12** to disarm all bindings and release held inputs. If a shortcut cannot be registered, the project stays disarmed.
