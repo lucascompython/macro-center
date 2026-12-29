@@ -22,6 +22,9 @@ pub trait EmitterBackend {
 /// Input emitter wrapping enigo for keyboard and mouse simulation.
 pub struct EnigoEmitter {
     enigo: Enigo,
+    // Windows scan codes bypass Enigo's own held-key tracking.
+    #[cfg(windows)]
+    held_scans: std::collections::BTreeSet<u16>,
 }
 
 /// Backwards-compatible name for the default input simulator.
@@ -34,7 +37,11 @@ impl EnigoEmitter {
             enigo::NewConError::NoPermission => MacroCenterError::InputPermissionDenied,
             _ => MacroCenterError::InputError(e.to_string()),
         })?;
-        Ok(Self { enigo })
+        Ok(Self {
+            enigo,
+            #[cfg(windows)]
+            held_scans: Default::default(),
+        })
     }
 
     /// Type a string of text.
@@ -65,9 +72,18 @@ impl EnigoEmitter {
     }
 }
 
+#[cfg(windows)]
+impl Drop for EnigoEmitter {
+    fn drop(&mut self) {
+        for &scan in &self.held_scans {
+            let _ = crate::physical::emit(scan, ActionMode::Release);
+        }
+    }
+}
+
 impl EmitterBackend for EnigoEmitter {
     fn validate_key(&self, key: &str) -> Result<()> {
-        parse_key(key).map(|_| ())
+        parse_key_identity(key).map(|_| ())
     }
 
     fn type_text(&mut self, text: &str) -> Result<()> {
@@ -77,12 +93,24 @@ impl EmitterBackend for EnigoEmitter {
     }
 
     fn key_action(&mut self, key: &str, mode: ActionMode) -> Result<()> {
-        let key_enum = parse_key(key)?;
         let direction = action_mode_to_direction(mode);
-
-        self.enigo
-            .key(key_enum, direction)
-            .map_err(|e| MacroCenterError::InputError(e.to_string()))
+        match parse_key_identity(key)? {
+            #[cfg(windows)]
+            KeyIdentity::Physical(code) => {
+                crate::physical::emit(code, mode)?;
+                if mode == ActionMode::Press {
+                    self.held_scans.insert(code);
+                } else {
+                    self.held_scans.remove(&code);
+                }
+                return Ok(());
+            }
+            #[cfg(not(windows))]
+            KeyIdentity::Physical(code) => self.enigo.raw(code, direction),
+            KeyIdentity::Logical(key) => self.enigo.key(key, direction),
+            KeyIdentity::Character(c) => self.enigo.key(Key::Unicode(c), direction),
+        }
+        .map_err(|e| MacroCenterError::InputError(e.to_string()))
     }
 
     fn mouse_click(&mut self, button: MouseButton, mode: ActionMode) -> Result<()> {
@@ -115,6 +143,37 @@ impl EmitterBackend for EnigoEmitter {
             .scroll(amount, direction)
             .map_err(|e| MacroCenterError::InputError(e.to_string()))
     }
+}
+
+/// Resolved key for this desktop. Persist physical names, not native codes.
+/// Text strings use EmitterBackend::type_text and have no press/release state.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum KeyIdentity {
+    Physical(u16),
+    Logical(Key),
+    Character(char),
+}
+
+/// Accepts physical locations (e.g. "physical:KeyA"), logical names
+/// ("Enter") and individual Unicode characters ("é").
+pub fn parse_key_identity(name: &str) -> Result<KeyIdentity> {
+    let name = match name {
+        "AltGr" | "AltGraph" => "physical:AltRight",
+        other => other,
+    };
+    if name.starts_with("physical:") {
+        return crate::physical::native_code(name)
+            .map(KeyIdentity::Physical)
+            .ok_or_else(|| {
+                MacroCenterError::ParseError(format!(
+                    "Unsupported physical key on this desktop: {name}"
+                ))
+            });
+    }
+    Ok(match parse_key(name)? {
+        Key::Unicode(c) => KeyIdentity::Character(c),
+        key => KeyIdentity::Logical(key),
+    })
 }
 
 /// Parse a human-readable key string into an enigo `Key`.
@@ -204,6 +263,28 @@ fn mouse_button_to_enigo(button: MouseButton) -> Button {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn key_identity_separates_positions_names_and_characters() {
+        assert!(matches!(
+            parse_key_identity("physical:KeyA"),
+            Ok(KeyIdentity::Physical(_))
+        ));
+        assert_eq!(
+            parse_key_identity("Enter").unwrap(),
+            KeyIdentity::Logical(Key::Return)
+        );
+        assert_eq!(
+            parse_key_identity("é").unwrap(),
+            KeyIdentity::Character('é')
+        );
+        assert!(parse_key_identity("hello").is_err());
+        assert!(parse_key_identity("physical:Unknown").is_err());
+        assert_eq!(
+            parse_key_identity("AltGr").unwrap(),
+            parse_key_identity("physical:AltRight").unwrap()
+        );
+    }
 
     #[test]
     fn parse_named_keys() {

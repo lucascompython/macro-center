@@ -30,13 +30,21 @@ export class MacroRunner {
     private readonly onSnapshot: (values: Values) => void,
     private readonly onError: (message: string) => void,
     private readonly onStop: () => void,
+    private readonly onArmed: () => void,
   ) {}
 
   start(project: MacroProjectData, imported = false, startup = false) {
-    // Arm exactly the imported graph that was checked, even if the editor
-    // changes while the native confirmation dialog is open.
-    const snapshot = structuredClone(project);
     const generation = ++this.generation;
+    // Snapshot the same JSON that Tauri receives. Editor proxies and UI-only
+    // callbacks cannot be copied with structuredClone.
+    let snapshot: MacroProjectData;
+    try {
+      snapshot = JSON.parse(JSON.stringify(project));
+    } catch (error) {
+      this.onError(`Could not prepare project: ${String(error)}`);
+      this.onStop();
+      return this.pending;
+    }
     this.pending = this.pending
       .then(async () => {
         if (generation !== this.generation) return;
@@ -61,22 +69,14 @@ export class MacroRunner {
         );
         if (generation !== this.generation) return;
         if (report.blocked) {
-          await message(report.summary, { title: "Cannot arm this project", kind: "error" });
-          if (generation === this.generation) this.onStop();
+          this.onError(report.summary);
+          this.onStop();
+          if (startup)
+            await message(report.summary, { title: "Cannot arm this project", kind: "error" });
           return;
         }
-        if (!startup) {
-          const accepted = await confirm(report.summary, {
-            title: "Desktop compatibility",
-            okLabel: "Arm project",
-          });
-          if (generation !== this.generation) return;
-          if (!accepted) {
-            this.onStop();
-            return;
-          }
-        }
         const updates = new Channel<Update>();
+        let stopped = false;
         updates.onmessage = (update) => {
           if ("persistent" in update) {
             try {
@@ -89,10 +89,14 @@ export class MacroRunner {
           } else if (generation === this.generation) {
             if ("snapshot" in update) this.onSnapshot(update.snapshot);
             else if ("error" in update) this.onError(update.error);
-            else this.onStop();
+            else {
+              stopped = true;
+              this.onStop();
+            }
           }
         };
         await invoke("start_macros", { project: snapshot, persistent: loadPersistent(), updates });
+        if (!stopped && generation === this.generation) this.onArmed();
       })
       .catch((error) => {
         if (generation === this.generation) {

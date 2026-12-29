@@ -183,7 +183,7 @@ fn validate_inputs(nodes: &[Node]) -> Result<(), String> {
     let mut stack = Vec::new();
     for (index, node) in nodes.iter().enumerate() {
         if matches!(node.op, Op::Key(_)) && !node.inputs.contains_key("key") {
-            libmacrocenter::input::parse_key(field(&node.data, "key", ""))
+            libmacrocenter::input::parse_key_identity(field(&node.data, "key", ""))
                 .map_err(|e| format!("Key node {}: {e}", index + 1))?;
         }
         if !matches!(node.op, Op::Compare) || done[index] {

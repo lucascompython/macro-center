@@ -485,3 +485,25 @@ fn compatibility_requires_playback_and_emergency_stop_but_not_recording() {
     assert!(blocked.blocked);
     assert!(blocked.summary.contains(EMERGENCY));
 }
+
+#[test]
+fn physical_holds_preserve_side_and_keypad_during_cleanup() {
+    let device = Device::default();
+    let mut input = Input::new(device.clone());
+    for name in [
+        "physical:AltLeft",
+        "physical:AltRight",
+        "physical:Numpad1",
+        "physical:Digit1",
+    ] {
+        input.key(name, ActionMode::Press, 1).unwrap();
+    }
+    input.key("AltGr", ActionMode::Release, 1).unwrap();
+    assert_eq!(device.0.borrow()[4], "physical:AltRight:release");
+    input.release(None);
+    let events = device.0.borrow();
+    assert_eq!(events.len(), 8);
+    for name in ["physical:AltLeft", "physical:Numpad1", "physical:Digit1"] {
+        assert!(events.contains(&format!("{name}:release")));
+    }
+}

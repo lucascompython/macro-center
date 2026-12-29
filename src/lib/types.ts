@@ -42,6 +42,7 @@ export interface TypeNodeData extends BaseNodeData {
 }
 
 export interface KeyNodeData extends BaseNodeData {
+  keyKind?: import("./key-identity").KeyKind;
   key: string;
   mode: ActionMode;
 }

@@ -5,7 +5,7 @@ mod values;
 use graph::{Program, Project};
 use libmacrocenter::{
     capabilities::{Capability, DesktopCapabilities, desktop_capabilities},
-    input::{EmitterBackend, InputSimulator, Key, parse_key},
+    input::{EmitterBackend, InputSimulator, KeyIdentity, parse_key_identity},
     types::{ActionMode, MouseButton},
 };
 use rapidhash::RapidHashMap;
@@ -31,7 +31,7 @@ const EMERGENCY: &str = "Ctrl+Shift+F12";
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Control {
-    Key(Key),
+    Key(KeyIdentity),
     Button(MouseButton),
 }
 
@@ -69,7 +69,7 @@ impl Input {
     }
 
     fn key(&mut self, name: &str, mode: ActionMode, owner: usize) -> Result<(), String> {
-        let key = parse_key(name).map_err(|e| e.to_string())?;
+        let key = parse_key_identity(name).map_err(|e| e.to_string())?;
         self.act(Control::Key(key), name, mode, owner)
     }
 

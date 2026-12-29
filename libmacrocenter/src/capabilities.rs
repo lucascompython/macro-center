@@ -69,15 +69,19 @@ fn device_access() -> Capability {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn wayland() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_some()
+        || std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| s.eq_ignore_ascii_case("wayland"))
+}
+
 /// Checks backend initialization without emitting events, reserving shortcuts,
 /// prompting for access or capturing user input. Availability is not an
 /// end-to-end test of a particular target application.
 pub fn desktop_capabilities() -> DesktopCapabilities {
     #[cfg(target_os = "linux")]
     {
-        if std::env::var_os("WAYLAND_DISPLAY").is_some()
-            || std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| s.eq_ignore_ascii_case("wayland"))
-        {
+        if wayland() {
             return DesktopCapabilities {
                 desktop: "Linux Wayland",
                 input: Capability::Unsupported("Playback targets X11 windows only.".into()),

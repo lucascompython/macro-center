@@ -4,7 +4,11 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use rdev::{Button, Event, EventType, Key, listen};
+#[cfg(windows)]
+use crate::windows_recording::listen;
+#[cfg(not(windows))]
+use rdev::listen;
+use rdev::{Button, Event, EventType};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{MacroCenterError, Result};
@@ -242,10 +246,13 @@ impl RecordedActionKind {
     }
 
     fn recording_shortcut_key(&self) -> Option<&str> {
-        match self {
-            Self::Key { key, .. } if matches!(key.as_str(), "Control" | "Shift" | "F1" | "F2") => {
-                Some(key.as_str())
-            }
+        let Self::Key { key, .. } = self else {
+            return None;
+        };
+        match key.strip_prefix("physical:").unwrap_or(key) {
+            "ControlLeft" | "ControlRight" | "Control" => Some("Control"),
+            "ShiftLeft" | "ShiftRight" | "Shift" => Some("Shift"),
+            key @ ("F1" | "F2") => Some(key),
             _ => None,
         }
     }
@@ -503,7 +510,7 @@ fn record_event(state: &Arc<Mutex<RecorderState>>, event_interest: &AtomicBool, 
         match event.event_type {
             EventType::KeyPress(key) => {
                 if state.active
-                    && let Some(key) = rdev_key_to_macro_key(key)
+                    && let Some(key) = crate::physical::recorded_name(key)
                 {
                     commit_action(
                         &mut state,
@@ -518,7 +525,7 @@ fn record_event(state: &Arc<Mutex<RecorderState>>, event_interest: &AtomicBool, 
             }
             EventType::KeyRelease(key) => {
                 if state.active
-                    && let Some(key) = rdev_key_to_macro_key(key)
+                    && let Some(key) = crate::physical::recorded_name(key)
                 {
                     commit_action(
                         &mut state,
@@ -795,116 +802,24 @@ fn rdev_button_to_macro_button(button: Button) -> Option<MouseButton> {
     }
 }
 
-fn rdev_key_to_macro_key(key: Key) -> Option<&'static str> {
-    let key = match key {
-        Key::Alt | Key::AltGr => "Alt",
-        Key::Backspace => "Backspace",
-        Key::CapsLock => "CapsLock",
-        Key::ControlLeft | Key::ControlRight => "Control",
-        Key::Delete => "Delete",
-        Key::DownArrow => "ArrowDown",
-        Key::End => "End",
-        Key::Escape => "Escape",
-        Key::F1 => "F1",
-        Key::F2 => "F2",
-        Key::F3 => "F3",
-        Key::F4 => "F4",
-        Key::F5 => "F5",
-        Key::F6 => "F6",
-        Key::F7 => "F7",
-        Key::F8 => "F8",
-        Key::F9 => "F9",
-        Key::F10 => "F10",
-        Key::F11 => "F11",
-        Key::F12 => "F12",
-        Key::Home => "Home",
-        Key::Insert => "Insert",
-        Key::LeftArrow => "ArrowLeft",
-        Key::MetaLeft | Key::MetaRight => "Meta",
-        Key::PageDown => "PageDown",
-        Key::PageUp => "PageUp",
-        Key::Return | Key::KpReturn => "Enter",
-        Key::RightArrow => "ArrowRight",
-        Key::ShiftLeft | Key::ShiftRight => "Shift",
-        Key::Space => "Space",
-        Key::Tab => "Tab",
-        Key::UpArrow => "ArrowUp",
-        Key::PrintScreen => "PrintScreen",
-        Key::ScrollLock => "ScrollLock",
-        Key::Pause => "Pause",
-        Key::NumLock => "NumLock",
-        Key::BackQuote => "`",
-        Key::Num1 | Key::Kp1 => "1",
-        Key::Num2 | Key::Kp2 => "2",
-        Key::Num3 | Key::Kp3 => "3",
-        Key::Num4 | Key::Kp4 => "4",
-        Key::Num5 | Key::Kp5 => "5",
-        Key::Num6 | Key::Kp6 => "6",
-        Key::Num7 | Key::Kp7 => "7",
-        Key::Num8 | Key::Kp8 => "8",
-        Key::Num9 | Key::Kp9 => "9",
-        Key::Num0 | Key::Kp0 => "0",
-        Key::Minus | Key::KpMinus => "-",
-        Key::Equal => "=",
-        Key::KeyQ => "q",
-        Key::KeyW => "w",
-        Key::KeyE => "e",
-        Key::KeyR => "r",
-        Key::KeyT => "t",
-        Key::KeyY => "y",
-        Key::KeyU => "u",
-        Key::KeyI => "i",
-        Key::KeyO => "o",
-        Key::KeyP => "p",
-        Key::LeftBracket => "[",
-        Key::RightBracket => "]",
-        Key::KeyA => "a",
-        Key::KeyS => "s",
-        Key::KeyD => "d",
-        Key::KeyF => "f",
-        Key::KeyG => "g",
-        Key::KeyH => "h",
-        Key::KeyJ => "j",
-        Key::KeyK => "k",
-        Key::KeyL => "l",
-        Key::SemiColon => ";",
-        Key::Quote => "'",
-        Key::BackSlash | Key::IntlBackslash => "\\",
-        Key::KeyZ => "z",
-        Key::KeyX => "x",
-        Key::KeyC => "c",
-        Key::KeyV => "v",
-        Key::KeyB => "b",
-        Key::KeyN => "n",
-        Key::KeyM => "m",
-        Key::Comma => ",",
-        Key::Dot | Key::KpDelete => ".",
-        Key::Slash | Key::KpDivide => "/",
-        Key::KpPlus => "+",
-        Key::KpMultiply => "*",
-        Key::Function | Key::Unknown(_) => return None,
-        #[allow(unreachable_patterns)]
-        _ => return None,
-    };
-
-    Some(key)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rdev::Key;
 
     #[derive(Default)]
     struct MockEmitter {
         elapsed: std::rc::Rc<std::cell::Cell<Duration>>,
         emitted: Vec<Duration>,
+        keys: Vec<(String, ActionMode)>,
     }
 
     impl EmitterBackend for MockEmitter {
         fn validate_key(&self, key: &str) -> Result<()> {
-            crate::input::parse_key(key).map(|_| ())
+            crate::input::parse_key_identity(key).map(|_| ())
         }
-        fn key_action(&mut self, _: &str, _: ActionMode) -> Result<()> {
+        fn key_action(&mut self, key: &str, mode: ActionMode) -> Result<()> {
+            self.keys.push((key.into(), mode));
             self.emitted.push(self.elapsed.get());
             self.elapsed
                 .set(self.elapsed.get() + Duration::from_millis(1));
@@ -967,10 +882,10 @@ mod tests {
             Key::NumLock,
             Key::ScrollLock,
         ] {
-            let name = rdev_key_to_macro_key(key).unwrap();
+            let name = crate::physical::recorded_name(key).unwrap();
             assert_eq!(
-                crate::input::parse_key(name).is_ok(),
-                !cfg!(target_os = "macos"),
+                crate::input::parse_key_identity(name).is_ok(),
+                !cfg!(target_os = "macos") || key == Key::NumLock,
                 "{name}"
             );
         }
@@ -1002,6 +917,75 @@ mod tests {
             .into_iter()
             .map(|a| a.kind)
             .collect()
+    }
+
+    #[test]
+    fn physical_keys_survive_recording_json_and_playback() {
+        use EventType::{KeyPress, KeyRelease};
+        let pairs = [
+            (Key::ControlLeft, "ControlLeft"),
+            (Key::ControlRight, "ControlRight"),
+            (Key::ShiftLeft, "ShiftLeft"),
+            (Key::ShiftRight, "ShiftRight"),
+            (Key::Alt, "AltLeft"),
+            (Key::AltGr, "AltRight"),
+            (Key::MetaLeft, "MetaLeft"),
+            (Key::MetaRight, "MetaRight"),
+            (Key::Return, "Enter"),
+            (Key::KpReturn, "NumpadEnter"),
+            (Key::Num1, "Digit1"),
+            (Key::Kp1, "Numpad1"),
+            (Key::KeyQ, "KeyQ"),
+            (Key::KpDelete, "NumpadDecimal"),
+            (Key::KpDivide, "NumpadDivide"),
+        ];
+        let events: Vec<_> = pairs
+            .iter()
+            .flat_map(|&(key, _)| {
+                #[cfg(target_os = "linux")]
+                let key = if key == Key::AltGr && crate::capabilities::wayland() {
+                    Key::Unknown(100)
+                } else {
+                    key
+                };
+                [KeyPress(key), KeyRelease(key)]
+            })
+            .collect();
+        let actions = capture(RecordingMouseMode::AllMoves, &events);
+        let recording = RecordedMacro::new(
+            actions
+                .into_iter()
+                .map(|kind| RecordedAction { delay_ms: 0, kind })
+                .collect(),
+        );
+        let json = serde_json::to_string(&recording).unwrap();
+        let decoded: RecordedMacro = serde_json::from_str(&json).unwrap();
+        let mut emitter = MockEmitter::default();
+        decoded.playback(&mut emitter).unwrap();
+        let expected: Vec<_> = pairs
+            .iter()
+            .flat_map(|(_, name)| {
+                [ActionMode::Press, ActionMode::Release]
+                    .map(|mode| (format!("physical:{name}"), mode))
+            })
+            .collect();
+        assert_eq!(emitter.keys, expected);
+    }
+
+    #[test]
+    fn trim_physical_stop_keys_only() {
+        let mut recording = RecordedMacro::new(
+            [
+                "physical:KeyA",
+                "physical:ControlRight",
+                "physical:ShiftLeft",
+                "physical:F2",
+            ]
+            .map(key_action)
+            .to_vec(),
+        );
+        recording.trim_trailing_recording_shortcut();
+        assert_eq!(recording.actions, [key_action("physical:KeyA")]);
     }
 
     #[test]

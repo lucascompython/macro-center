@@ -1,4 +1,5 @@
 import type { Edge, Node } from "@xyflow/svelte";
+import { keyLabel } from "./key-identity";
 import { ActionMode, Axis, CoordinateMode, MouseButton } from "./types";
 import { FLOW_IN_HANDLE, FLOW_OUT_HANDLE } from "./graph";
 
@@ -96,7 +97,7 @@ function pushRecordedActionNode(
     case "key":
       pushNode("keyNode", {
         title: "Key Press",
-        subline: `${kind.mode} ${kind.key}`,
+        subline: `${kind.mode} ${keyLabel(kind.key)}`,
         key: kind.key,
         mode: kind.mode,
       });

@@ -48,12 +48,14 @@ function setup() {
   const snapshots: Values[] = [],
     errors: string[] = [],
     stops: boolean[] = [];
+  const status: string[] = [];
   const runner = new MacroRunner(
     (s) => snapshots.push(s),
     (e) => errors.push(e),
     () => stops.push(true),
+    () => status.push("armed"),
   );
-  return { runner, snapshots, errors, stops };
+  return { runner, snapshots, errors, stops, status };
 }
 afterEach(() => {
   if (previous) Object.defineProperty(globalThis, "localStorage", previous);
@@ -146,7 +148,7 @@ test("only the approved import snapshot is armed", async () => {
   await started;
   expect(calls[0].args.project.nodes[0].data.command).toBe("original");
   await runner.start(project(), true);
-  expect(confirm).toHaveBeenCalledTimes(3);
+  expect(confirm).toHaveBeenCalledTimes(1);
 });
 
 test("stopping while the import warning is open cancels activation", async () => {
@@ -163,23 +165,38 @@ test("stopping while the import warning is open cancels activation", async () =>
 });
 
 test("an incompatible desktop blocks manual and startup projects", async () => {
-  const { runner, stops } = setup();
+  const { runner, stops, errors } = setup();
   blocked = true;
   await runner.start(project());
   await runner.start(project(), true, true);
-  expect(message).toHaveBeenCalledTimes(2);
+  expect(errors).toEqual(["Desktop report", "Desktop report"]);
+  expect(message).toHaveBeenCalledTimes(1);
   expect(confirm).not.toHaveBeenCalled();
   expect(calls).toHaveLength(0);
   expect(stops).toHaveLength(2);
 });
 
-test("canceling the report leaves the project disarmed", async () => {
-  const { runner, stops } = setup();
-  confirm.mockResolvedValueOnce(false);
-  await runner.start(project());
-  expect(confirm).toHaveBeenCalledWith("Desktop report", expect.anything());
+test("Run arms a compatible reactive project without another confirmation", async () => {
+  const { runner, status } = setup();
+  const data = project();
+  data.nodes = new Proxy(data.nodes, {});
+  await runner.start(data);
+  expect(confirm).not.toHaveBeenCalled();
+  expect(message).not.toHaveBeenCalled();
+  expect(status).toEqual(["armed"]);
+  expect(calls.map((c) => c.name)).toEqual(["start_macros"]);
+});
+
+test("snapshot failures are visible and leave Run available for retry", async () => {
+  const { runner, stops, errors, status } = setup();
+  const data = project();
+  Object.assign(data, { circular: data });
+  await runner.start(data);
+  expect(errors[0]).toContain("Could not prepare project");
   expect(stops).toHaveLength(1);
   expect(calls).toHaveLength(0);
+  await runner.start(project());
+  expect(status).toContain("armed");
 });
 
 test("a compatible startup project still runs unattended", async () => {

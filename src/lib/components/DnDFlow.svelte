@@ -416,6 +416,7 @@
   let runner: MacroRunner | undefined;
   let importedProject = false;
   let isRunning = $state(false);
+  let isArmed = $state(false);
   let executionError = $state("");
   let isRecording = $state(false);
   let recordingMode = $state<RecordingMouseMode>("movesBeforeClicks");
@@ -430,6 +431,7 @@
 
   function startExecution(startup = false) {
     executionError = "";
+    isArmed = false;
     variableSnapshot = {};
     runner ??= new MacroRunner(
       (snapshot) => {
@@ -440,15 +442,26 @@
       },
       () => {
         isRunning = false;
+        isArmed = false;
+      },
+      () => {
+        isArmed = true;
       },
     );
-    runner.start(currentProjectData(), importedProject, startup);
-    isRunning = true;
+    try {
+      const project = currentProjectData();
+      isRunning = true;
+      void runner.start(project, importedProject, startup);
+    } catch (error) {
+      isRunning = false;
+      executionError = String(error);
+    }
   }
 
   function stopExecution() {
     runner?.cleanup();
     isRunning = false;
+    isArmed = false;
   }
 
   function toggleExecution() {
@@ -1880,9 +1893,15 @@
         class="panel-btn"
         disabled={isRecording}
         onclick={toggleExecution}
-        title="Stop all macros with Ctrl+Shift+F12"
+        title={
+          isArmed
+            ? "Stop all macros with Ctrl+Shift+F12"
+            : isRunning
+              ? "Cancel startup"
+              : "Activate project shortcuts"
+        }
       >
-        {isRunning ? "Stop · Ctrl+Shift+F12" : "Run"}
+        {isArmed ? "Stop · Ctrl+Shift+F12" : isRunning ? "Starting… · Cancel" : "Run"}
       </button>
       <button class="panel-btn" onclick={() => (showVariables = !showVariables)}>Variables</button>
       <button class="panel-btn" onclick={() => (showMousePositionPanel = !showMousePositionPanel)}>
@@ -1982,7 +2001,7 @@
   </SvelteFlow>
 
   {#if executionError}
-    <div class="recording-error" role="alert">{executionError}</div>
+    <div class="recording-error execution-error" role="alert">{executionError}</div>
   {/if}
   {#if recordingError}
     <div class="recording-error" role="status">
@@ -2247,6 +2266,11 @@
   .panel-btn:disabled {
     cursor: not-allowed;
     opacity: 0.45;
+  }
+
+  .recording-error.execution-error {
+    z-index: 40;
+    white-space: pre-line;
   }
 
   .recording-error {

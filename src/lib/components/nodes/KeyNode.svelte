@@ -4,6 +4,7 @@
   import BaseNode from "./BaseNode.svelte";
   import { VALUE_SOURCE_CONTEXT, type ValueSourceContext } from "$lib/editor-context";
   import { valueHandle } from "$lib/graph";
+  import { captureKey, keyKind, keyLabel, type KeyKind } from "$lib/key-identity";
   import { ActionMode, type KeyNodeData } from "$lib/types";
   import { resolveConnectedValuePreview } from "$lib/value-sources";
 
@@ -26,6 +27,14 @@
   );
 
   let recording = $state(false);
+  const kind = $derived(data.key ? keyKind(data.key) : (data.keyKind ?? "physical"));
+  const hint = $derived(
+    kind === "physical"
+      ? "Press a key"
+      : kind === "logical"
+        ? "Enter, Shift, F1…"
+        : "Type a character",
+  );
 
   function startRecording() {
     recording = true;
@@ -33,7 +42,7 @@
 
   function stopRecording(key: string) {
     recording = false;
-    updateNodeData(id, { key });
+    updateNodeData(id, { key, keyKind: keyKind(key) });
   }
 
   function handleKeyDown(e: KeyboardEvent) {
@@ -42,11 +51,8 @@
     e.preventDefault();
     e.stopPropagation();
 
-    let finalKey = e.key;
-    if (finalKey === " ") finalKey = "Space";
-    if (finalKey === "Meta") finalKey = "Super";
-
-    stopRecording(finalKey);
+    const key = captureKey(kind, e);
+    if (key) stopRecording(key);
   }
 
   function handleBlur() {
@@ -64,9 +70,28 @@
   {id}
   data={{
     title: data.title ?? "Key Press",
-    subline: data.subline ?? "Press/release/click a key",
+    subline:
+      data.recordedTiming && data.key
+        ? `${data.mode} ${keyLabel(data.key)}`
+        : "Press/release/click a key",
   }}
 >
+  {#if !connectedKey}
+    <div class="input-container">
+      <span>Kind:</span>
+      <select
+        class="nodrag"
+        value={kind}
+        onchange={(e) => {
+          updateNodeData(id, { key: "", keyKind: e.currentTarget.value as KeyKind });
+        }}
+      >
+        <option value="physical">Physical key</option>
+        <option value="logical">Named key</option>
+        <option value="character">Character</option>
+      </select>
+    </div>
+  {/if}
   <div class="input-container key-container">
     <span>Key:</span>
 
@@ -89,7 +114,9 @@
         {#if recording}
           <div class="recording-dot"></div>
         {/if}
-        <span class="keybind-label">{recording ? "..." : data.key || "Click to record"}</span>
+        <span class="keybind-label">
+          {recording ? hint : data.key ? keyLabel(data.key) : "Click to record"}
+        </span>
       </button>
     {/if}
   </div>

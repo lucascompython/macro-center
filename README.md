@@ -18,6 +18,17 @@ A Key Bind runs **Once** by default. **Hold** repeats until release. **Toggle** 
 
 The editor sends the graph to Rust when you start the project. Restart execution to apply edits. One native worker schedules the bindings and owns the input simulator. Delays and shell waits let other bindings run. The editor displays variable snapshots and saves persistent values in the existing local storage.
 
+### Choosing keyboard input
+
+| Action                   | Example          | Playback                                                        |
+| ------------------------ | ---------------- | --------------------------------------------------------------- |
+| Key Press · Physical key | `physical:KeyQ`  | Press the same position, even when the keyboard layout changes. |
+| Key Press · Named key    | `Enter`, `Shift` | Use a logical key without specifying its location.              |
+| Key Press · Character    | `é`              | Send a single Unicode character as a key event.                 |
+| Type Text                | `café`           | Enter a string without individual press and release actions.    |
+
+Recordings use physical positions for letters, sided modifiers and keypad keys. For example, `physical:AltRight` is AltGr on layouts that use it. The active layout and Num Lock determine what the target application receives. Use Type Text for exact wording. Existing single characters and named keys keep their previous meaning.
+
 ## How to build
 
 You need the nightly toolchain of Rust installed.  
